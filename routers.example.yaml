@@ -1,0 +1,9 @@
+- name: smart
+  models:
+    - anthropic:claude-opus-4-5
+    - openai:gpt-4o
+
+- name: fast
+  models:
+    - openai:gpt-4o-mini
+    - anthropic:claude-sonnet-4-5
