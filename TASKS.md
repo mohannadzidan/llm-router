@@ -81,27 +81,27 @@ Same rule as above: a task is done when its checks pass and its box is ticked.
 - [x] **D1. Lint and format** (needs: nothing)
   - oxlint and oxfmt for the whole repo; the reformatting goes in its own commit.
   - Check: `pnpm lint` and `pnpm format:check` pass.
-- [ ] **D2. Database** (needs: D1)
+- [x] **D2. Database** (needs: D1)
   - Drizzle with `better-sqlite3`; schema and migrations for providers, keys, models, routers and usage.
   - Keys are encrypted at rest with a key kept in a separate file, readable only by its owner.
   - The first 12 characters of a key (never more than half of it) are kept readable, to tell keys apart.
   - Check: migrations run on an empty database at startup; no key appears in the database file as plain text.
-- [ ] **D3. Move configuration into the database** (needs: D2)
+- [x] **D3. Move configuration into the database** (needs: D2)
   - On first start, existing `providers.yaml` and `routers.yaml` are imported once; after that they are ignored.
   - `${NAME}` references stay references.
   - Check: an imported setup routes the same way as before.
-- [ ] **D4. Record usage** (needs: D2)
+- [x] **D4. Record usage** (needs: D2)
   - One row per attempt: time, session, requested model, provider and model used, input, output,
     cache read and cache write tokens, status, duration. No prompts or responses.
   - Session comes from Claude Code's `x-claude-code-session-id` header; other clients are grouped as "no session".
   - Check: counts are right for passthrough, translated and OpenAI routes, streaming and not.
   - Check: a fallback is counted against the model that answered; interrupted streams keep what was reported.
   - Check: passthrough responses are still byte for byte unchanged.
-- [ ] **D5. Usage API** (needs: D4)
+- [x] **D5. Usage API** (needs: D4)
   - Input, output and cached totals: overall, per model, per session, per model within a session, and over time.
   - Check: the per-model and per-session figures add up to the overall totals.
   - Check: requires the gateway key; filters by date range.
-- [ ] **D6. Configuration API and live reload** (needs: D3)
+- [x] **D6. Configuration API and live reload** (needs: D3)
   - Add, edit, reorder and remove providers, models, endpoints, keys and routers, without a restart.
   - Models (upstream name, output limit, reasoning effort) and fallback chains are configurable.
   - Check: keys are write-only: responses show only the stored first characters or the `${NAME}` reference.

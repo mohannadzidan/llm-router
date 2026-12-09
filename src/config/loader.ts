@@ -33,20 +33,19 @@ function parseList<T>(schema: z.ZodType<T>, items: unknown[], file: string, erro
   })
 }
 
-export function loadConfig(rootDir: string = process.cwd(), env: NodeJS.ProcessEnv = process.env): Config {
-  const errors: string[] = []
-
-  const providers = parseList(
-    providerSchema(env),
-    loadYaml(rootDir, 'providers.yaml', errors),
-    'providers.yaml',
-    errors,
-  )
-  const routers = parseList(routerSchema, loadYaml(rootDir, 'routers.yaml', errors), 'routers.yaml', errors)
+/** Validates entries as written, resolving `${NAME}` references against `env`. */
+export function validateConfig(
+  rawProviders: unknown[],
+  rawRouters: unknown[],
+  env: NodeJS.ProcessEnv,
+  errors: string[] = [],
+): Config {
+  const providers = parseList(providerSchema(env), rawProviders, 'providers', errors)
+  const routers = parseList(routerSchema, rawRouters, 'routers', errors)
 
   const names = new Set<string>()
   for (const router of routers) {
-    if (names.has(router.name)) errors.push(`routers.yaml: duplicate router name "${router.name}"`)
+    if (names.has(router.name)) errors.push(`routers: duplicate router name "${router.name}"`)
     names.add(router.name)
 
     for (const ref of router.models) {
@@ -56,13 +55,33 @@ export function loadConfig(rootDir: string = process.cwd(), env: NodeJS.ProcessE
         prefix === SUBSCRIPTION
           ? model.startsWith('claude-')
           : providers.some((p) => (p.name ?? p.provider) === prefix && p.models.includes(model))
-      if (!found) errors.push(`routers.yaml: model reference "${ref}" not found in any providers.yaml entry`)
+      if (!found) errors.push(`routers: model reference "${ref}" not found in any provider`)
     }
   }
 
   if (errors.length > 0) {
-    throw new Error(`Configuration errors:\n  - ${errors.join('\n  - ')}`)
+    throw new ConfigError(errors)
   }
 
   return { providers, routers }
+}
+
+export class ConfigError extends Error {
+  constructor(readonly errors: string[]) {
+    super(`Configuration errors:\n  - ${errors.join('\n  - ')}`)
+  }
+}
+
+/** The YAML files as written, with any problem reading them added to `errors`. */
+export function readConfigFiles(rootDir: string, errors: string[]) {
+  return {
+    providers: loadYaml(rootDir, 'providers.yaml', errors),
+    routers: loadYaml(rootDir, 'routers.yaml', errors),
+  }
+}
+
+export function loadConfig(rootDir: string = process.cwd(), env: NodeJS.ProcessEnv = process.env): Config {
+  const errors: string[] = []
+  const raw = readConfigFiles(rootDir, errors)
+  return validateConfig(raw.providers, raw.routers, env, errors)
 }

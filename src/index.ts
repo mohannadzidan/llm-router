@@ -1,5 +1,9 @@
 import 'dotenv/config'
-import { loadConfig } from './config/loader'
+import path from 'path'
+import { openDatabase } from './db'
+import { loadSecretKey, secretBox } from './db/secrets'
+import { ConfigStore } from './config/store'
+import { databaseRecorder } from './usage/recorder'
 import { ModelRegistry } from './registry/model-registry'
 import { buildApp } from './app'
 import logger from './logger'
@@ -16,9 +20,13 @@ async function main() {
     process.exit(1)
   }
 
-  let config
+  const dataDir = path.resolve(process.env.DATA_DIR ?? 'data')
+  let db, store, config
   try {
-    config = loadConfig()
+    db = openDatabase(path.join(dataDir, 'router.db'))
+    store = new ConfigStore(db, secretBox(loadSecretKey(path.join(dataDir, 'secret.key'))))
+    store.importOnce(process.cwd())
+    config = store.toConfig()
   } catch (err) {
     logger.error((err as Error).message)
     process.exit(1)
@@ -29,6 +37,9 @@ async function main() {
   const registry = new ModelRegistry(config)
   const app = buildApp(registry, {
     gatewayKey,
+    usage: databaseRecorder(db),
+    admin: { db, store },
+    dashboardDir: path.join(__dirname, '../dashboard/dist'),
     timeouts: { ...(firstOutputMs && { firstOutputMs }), ...(requestMs && { requestMs }) },
   })
 

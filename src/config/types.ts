@@ -17,6 +17,13 @@ export interface ProviderEntry {
   max_output_tokens?: number
   /** openai only: sent as reasoning_effort on every request. */
   reasoning_effort?: string
+  /** Per-model values, which win over the entry's. */
+  model_settings?: Record<string, ModelSettings>
+}
+
+export interface ModelSettings {
+  max_output_tokens?: number
+  reasoning_effort?: string
 }
 
 export interface RouterEntry {

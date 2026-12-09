@@ -4,3 +4,4 @@ providers.yaml
 routers.yaml
 .env
 *.log
+data/

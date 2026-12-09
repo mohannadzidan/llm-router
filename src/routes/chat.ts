@@ -5,8 +5,14 @@ import type { Timeouts } from '../router/deadline'
 import { route } from '../router/model-router'
 import { disconnectSignal } from './disconnect'
 import logger from '../logger'
+import { sessionIdOf, type UsageRecorder } from '../usage/recorder'
 
-export function registerChatRoute(app: FastifyInstance, registry: ModelRegistry, timeouts: Timeouts) {
+export function registerChatRoute(
+  app: FastifyInstance,
+  registry: ModelRegistry,
+  timeouts: Timeouts,
+  usage: UsageRecorder,
+) {
   app.post('/v1/chat/completions', async (request: FastifyRequest, reply: FastifyReply) => {
     const body = request.body as ChatRequest | undefined
 
@@ -21,7 +27,12 @@ export function registerChatRoute(app: FastifyInstance, registry: ModelRegistry,
 
     logger.info({ routerName: body.model, stream: body.stream === true }, 'Request received')
 
-    const outcome = await route(registry, body.model, body, { signal: disconnectSignal(reply), timeouts })
+    const outcome = await route(registry, body.model, body, {
+      signal: disconnectSignal(reply),
+      timeouts,
+      usage,
+      sessionId: sessionIdOf(request.headers),
+    })
 
     if (outcome.type === 'error') {
       if (outcome.retryAfterSecs) reply.header('retry-after', outcome.retryAfterSecs)

@@ -3,6 +3,8 @@ import type { Model } from '../registry/model-registry'
 import { deadline, type Timeouts } from '../router/deadline'
 import { classifyStatus, identifier, parseRetryAfter, type Failure } from '../router/failure'
 import type { Attempt } from '../router/fallback'
+import type { Tokens } from '../usage/recorder'
+import { tokensFromAnthropic, usageScanner } from '../usage/anthropic-usage'
 
 export const ANTHROPIC_URL = 'https://api.anthropic.com'
 
@@ -26,6 +28,8 @@ export interface PassthroughContext {
   timeouts: Timeouts
   /** Called once when a successful stream ends: with the failure if it broke off. */
   onStreamEnd: (failure?: Failure) => void
+  /** Token counts, as soon as the provider reports them. */
+  onUsage: (tokens: Partial<Tokens>) => void
 }
 
 const NOT_FORWARDED = new Set([
@@ -142,7 +146,14 @@ export async function callPassthrough(
 
     if (!response.ok || !stream || !response.body) {
       const value = { status, headers, body: Buffer.from(await response.arrayBuffer()) }
-      if (response.ok) return { ok: true, value }
+      if (response.ok) {
+        try {
+          context.onUsage(tokensFromAnthropic(JSON.parse(value.body.toString()).usage))
+        } catch {
+          // Not JSON: nothing to count.
+        }
+        return { ok: true, value }
+      }
       const failure = failureFor(model, status, response.headers.get('retry-after'))
       failure.detail = {
         errorType: errorTypeOf(value.body),
@@ -172,16 +183,21 @@ export async function callPassthrough(
       return { ok: false, failure: failureFor(model, errorStatus), value }
     }
 
+    const scan = usageScanner(context.onUsage)
     async function* relay(): AsyncGenerator<Uint8Array> {
       let failure: Failure | undefined
       let finished = false
       try {
-        yield* buffered
+        for (const bytes of buffered) {
+          scan(bytes)
+          yield bytes
+        }
         try {
           while (true) {
             limit.reset()
             const { done, value } = await reader.read()
             if (done) break
+            scan(value)
             yield value
           }
         } catch {

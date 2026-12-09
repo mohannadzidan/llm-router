@@ -10,6 +10,7 @@ import { classifyStatus, parseRetryAfter, type Failure } from '../router/failure
 import type { Attempt } from '../router/fallback'
 import type { SdkOptions } from './request'
 import type { Format } from './format'
+import { tokensFromSdk, type Tokens } from '../usage/recorder'
 
 export type AdapterValue = { stream: false; body: object } | { stream: true; chunks: AsyncGenerator<unknown> }
 
@@ -18,6 +19,8 @@ export interface CallContext {
   timeouts: Timeouts
   /** Called once when a successful stream ends: with the failure if it broke off. */
   onStreamEnd: (failure?: Failure) => void
+  /** Token counts, as soon as the provider reports them. */
+  onUsage: (tokens: Partial<Tokens>) => void
 }
 
 /** Parts after which the client has, or is about to have, output we cannot take back. */
@@ -75,6 +78,7 @@ export async function callAdapter(
   if (!stream) {
     try {
       const result = await generateText({ model: sdkModel, ...options, providerOptions, abortSignal: limit.signal })
+      context.onUsage(tokensFromSdk(result.usage))
       return { ok: true, value: { stream: false, body: format.response(result) } }
     } catch (err) {
       return { ok: false, failure: limit.failure() ?? toFailure(err) }
@@ -130,6 +134,7 @@ export async function callAdapter(
       yield* output.start()
       let part: Record<string, any> | undefined = first
       while (part) {
+        if (part.type === 'finish') context.onUsage(tokensFromSdk(part.totalUsage))
         yield* output.part(part)
         limit.reset()
         ;({ part, failure } = await next())

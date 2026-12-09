@@ -21,8 +21,11 @@
     "@ai-sdk/groq": "^3.0.35",
     "@ai-sdk/openai": "^3.0.53",
     "@ai-sdk/togetherai": "^2.0.45",
+    "@fastify/static": "^11.0.0",
     "ai": "^6.0.168",
+    "better-sqlite3": "^13.2.0",
     "dotenv": "^17.4.2",
+    "drizzle-orm": "0.45.4",
     "fastify": "^5.8.5",
     "js-yaml": "^4.1.1",
     "pino": "^10.3.1",
@@ -30,13 +33,23 @@
     "zod": "4.3.6"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^25.6.0",
+    "drizzle-kit": "^0.31.11",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "supertest": "^7.2.2",
     "typescript": "^6.0.3",
     "vitest": "^4.1.5"
   },
-  "packageManager": "pnpm@10.33.2"
+  "packageManager": "pnpm@10.33.2",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "ignoredBuiltDependencies": [
+      "better-sqlite3"
+    ]
+  }
 }

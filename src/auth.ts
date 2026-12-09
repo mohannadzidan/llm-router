@@ -12,8 +12,15 @@ export function requireGatewayKey(app: FastifyInstance, gatewayKey: string) {
   const matches = (value: unknown) => typeof value === 'string' && timingSafeEqual(digest(value), expected)
 
   app.addHook('onRequest', async (request, reply) => {
-    const path = request.url.split('?')[0]
-    const bearer = BEARER_ROUTES.has(path) ? request.headers.authorization?.replace(/^Bearer /, '') : undefined
+    // The matched route, not the raw URL, which may spell /api as /%61pi.
+    const route = request.routeOptions.url ?? ''
+    const isPage =
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      request.is404 === false &&
+      !/^\/(api|v1)(\/|$)/.test(route)
+    // The dashboard's own files hold nothing private; everything it reads is under /api.
+    if (isPage) return
+    const bearer = BEARER_ROUTES.has(route) ? request.headers.authorization?.replace(/^Bearer /, '') : undefined
     if (matches(request.headers['x-gateway-key']) || matches(bearer)) return
     return reply.code(401).send({
       error: { message: 'Missing or invalid x-gateway-key', type: 'authentication_error' },

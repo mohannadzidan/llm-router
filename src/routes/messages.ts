@@ -15,6 +15,7 @@ import type { Timeouts } from '../router/deadline'
 import { unavailable, withFallback } from '../router/fallback'
 import { disconnectSignal } from './disconnect'
 import logger from '../logger'
+import { NO_TRACKING, sessionIdOf, type Tracker, type UsageRecorder } from '../usage/recorder'
 
 const PASSTHROUGH = new Set(['claude-subscription', 'anthropic', 'anthropic-compatible'])
 
@@ -85,6 +86,7 @@ async function sendUpstream(reply: FastifyReply, { status, headers, body }: Pass
 export function registerMessagesRoute(
   app: FastifyInstance,
   registry: ModelRegistry,
+  usage: UsageRecorder,
   settings: { timeouts: Timeouts; anthropicUrl: string },
 ) {
   const handle = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -128,22 +130,38 @@ export function registerMessagesRoute(
 
     logger.info({ routerName: body.model, stream: body.stream === true }, 'Request received')
 
+    let tracker: Tracker = NO_TRACKING
     const result = await withFallback<PassthroughValue>(
       targets,
       health,
-      (model) => {
+      async (model) => {
+        // Counting tokens uses none, so it is not a request worth listing.
+        const track = counting
+          ? NO_TRACKING
+          : usage.start({
+              api: 'anthropic',
+              sessionId: sessionIdOf(request.headers),
+              requestedModel: body.model,
+              provider: model.name,
+              model: model.model,
+            })
+        tracker = track
         const context: PassthroughContext = {
           ...settings,
           signal,
+          onUsage: track.tokens,
           onStreamEnd: (failure) => {
+            track.end(failure?.status ?? 200)
             if (!failure) health.success(model)
             else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
             else health.failure(model, failure.kind, failure.retryAfterMs)
           },
         }
-        return PASSTHROUGH.has(model.provider)
+        const attempt = await (PASSTHROUGH.has(model.provider)
           ? callPassthrough(model, incoming, context)
-          : callTranslated(model, body.model, options!, body.stream === true, context)
+          : callTranslated(model, body.model, options!, body.stream === true, context))
+        if (!attempt.ok) track.end(attempt.failure.status)
+        return attempt
       },
       // With nothing to fall back to, let the provider answer for itself.
       { ignoreBreaker: counting || targets.length === 1 },
@@ -151,7 +169,10 @@ export function registerMessagesRoute(
 
     if (result.ok) {
       logger.info({ provider: result.model.name, model: result.model.upstreamModel }, 'Model answered')
-      if (Buffer.isBuffer(result.value.body) && !counting) health.success(result.model)
+      if (Buffer.isBuffer(result.value.body)) {
+        tracker.end(result.value.status)
+        if (!counting) health.success(result.model)
+      }
       return sendUpstream(reply, result.value)
     }
 
