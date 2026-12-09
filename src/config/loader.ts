@@ -3,6 +3,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { z } from 'zod'
 import { providerSchema, routerSchema, SUBSCRIPTION } from './schema'
+import logger from '../logger'
 import type { Config } from './types'
 
 /** A missing or empty file is an empty list: the Claude subscription needs neither. */
@@ -69,6 +70,30 @@ export function validateConfig(
 export class ConfigError extends Error {
   constructor(readonly errors: string[]) {
     super(`Configuration errors:\n  - ${errors.join('\n  - ')}`)
+  }
+}
+
+const RETIRED_MARKER = '# NO LONGER SUPPORTED'
+const RETIRED_NOTICE = `${RETIRED_MARKER}: editing this file has no effect.
+# The router imported its settings into its database and does not read it again.
+# To configure providers, models, keys or fallbacks, use the dashboard
+# (http://127.0.0.1:28799 by default).
+# You can delete this file once you have checked the settings there.
+
+`
+
+/** Says at the top of each imported file that it is no longer read. */
+export function retireConfigFiles(rootDir: string): void {
+  for (const file of ['providers.yaml', 'routers.yaml']) {
+    const filePath = path.join(rootDir, file)
+    try {
+      if (!fs.existsSync(filePath)) continue
+      const content = fs.readFileSync(filePath, 'utf8')
+      if (!content.startsWith(RETIRED_MARKER)) fs.writeFileSync(filePath, RETIRED_NOTICE + content)
+    } catch (e) {
+      // A read-only file is no reason to stop: the notice is only a courtesy.
+      logger.warn({ file, code: (e as NodeJS.ErrnoException).code }, 'Could not mark the file as imported')
+    }
   }
 }
 

@@ -3,5 +3,5 @@
   "semi": false,
   "singleQuote": true,
   "printWidth": 120,
-  "ignorePatterns": ["pnpm-lock.yaml", "dist", "*.md", "drizzle", "dashboard"]
+  "ignorePatterns": ["pnpm-lock.yaml", "dist", "*.md", "drizzle", "dashboard/src/index.css"]
 }

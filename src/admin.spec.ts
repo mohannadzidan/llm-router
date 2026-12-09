@@ -95,6 +95,35 @@ describe('configuration', () => {
     expect((await again.chat()).statusCode).toBe(200)
   })
 
+  it('marks imported files as no longer supported, once', async () => {
+    const files = yamlFor('http://127.0.0.1:1')
+    const { dir } = setup(files)
+    const read = (name: string) => fs.readFileSync(path.join(dir, name), 'utf8')
+    for (const name of ['providers.yaml', 'routers.yaml']) {
+      expect(read(name)).toMatch(/^# NO LONGER SUPPORTED/)
+      expect(read(name)).toContain('use the dashboard')
+    }
+    const once = read('providers.yaml')
+    expect(once.endsWith(files.providers)).toBe(true)
+    new ConfigStore(
+      openDatabase(path.join(dir, 'data', 'router.db')),
+      secretBox(loadSecretKey(path.join(dir, 'data', 'secret.key'))),
+    ).importOnce(dir)
+    expect(read('providers.yaml')).toBe(once)
+  })
+
+  it('imports files that appear after an empty first start', async () => {
+    const dir = tempDir()
+    const db = openDatabase(path.join(dir, 'data', 'router.db'))
+    const store = new ConfigStore(db, secretBox(loadSecretKey(path.join(dir, 'data', 'secret.key'))), {})
+    store.importOnce(dir)
+    const files = yamlFor('http://127.0.0.1:1')
+    fs.writeFileSync(path.join(dir, 'providers.yaml'), files.providers)
+    fs.writeFileSync(path.join(dir, 'routers.yaml'), files.routers)
+    store.importOnce(dir)
+    expect(store.toConfig().providers).toHaveLength(1)
+  })
+
   it('keeps environment references as references', async () => {
     const { call, db, dir } = setup(yamlFor('http://127.0.0.1:1', '${NV_API_KEY}'), { NV_API_KEY: API_KEY })
     const [provider] = (await call('GET', '/api/config')).json().providers
@@ -138,6 +167,14 @@ describe('configuration', () => {
     expect(await document()).toEqual(before)
   })
 
+  it('says which field is wrong', async () => {
+    const { call, document } = setup(yamlFor('http://127.0.0.1:1'))
+    const next = await document()
+    next.providers[0].models[0].name = ''
+    const res = await call('PUT', '/api/config', next)
+    expect(res.json().error.errors).toEqual(['providers[0].models[0].name: enter a model name'])
+  })
+
   it('rejects a change based on an old revision', async () => {
     const { call, document } = setup(yamlFor('http://127.0.0.1:1'))
     const stale = await document()
@@ -151,6 +188,65 @@ describe('configuration', () => {
     await chat()
     await call('PUT', '/api/config', await document())
     expect(registry.getStatus()).toHaveLength(1)
+  })
+})
+
+describe('model discovery', () => {
+  const modelList: Behavior = { kind: 'json', body: { object: 'list', data: [{ id: 'zeta' }, { id: 'org/alpha' }] } }
+
+  async function discover(change: (provider: any) => void = () => {}) {
+    const fake = await start(() => modelList)
+    const { call, document } = setup(yamlFor(fake.url))
+    const [{ id, type, baseUrl }] = (await document()).providers
+    const body = { id, type, baseUrl }
+    change(body)
+    return { fake, res: await call('POST', '/api/providers/models', body) }
+  }
+
+  it('lists what the provider serves, using the stored key', async () => {
+    const { fake, res } = await discover()
+    expect(res.json()).toEqual({ models: ['org/alpha', 'zeta'] })
+    expect(fake.seen[0].url).toBe('/v1/models')
+    expect(fake.seen[0].headers.authorization).toBe(`Bearer ${API_KEY}`)
+  })
+
+  it('will not send the stored key to another address', async () => {
+    const other = await start(() => modelList)
+    const { res } = await discover((body) => (body.baseUrl = `${other.url}/v1`))
+    expect(res.statusCode).toBe(400)
+    expect(other.seen).toHaveLength(0)
+  })
+
+  it('reports a provider that has no list', async () => {
+    const fake = await start(() => failure(404))
+    const { call } = setup(yamlFor(fake.url))
+    const res = await call('POST', '/api/providers/models', {
+      type: 'openai',
+      baseUrl: `${fake.url}/v1`,
+      apiKey: 'typed',
+    })
+    expect(res.statusCode).toBe(502)
+    expect(res.json().error.errors).toEqual(['The provider answered 404'])
+  })
+})
+
+describe('dashboard files', () => {
+  async function dashboard() {
+    const dir = tempDir()
+    fs.writeFileSync(path.join(dir, 'index.html'), '<title>dash</title>')
+    const app = buildApp(new ModelRegistry({ providers: [], routers: [] }), { gatewayKey: KEY, dashboardDir: dir })
+    cleanup.push(() => app.close())
+    return (url: string) => app.inject({ method: 'GET', url, headers: { accept: 'text/html' } })
+  }
+
+  it.each(['/', '/sessions/abc?range=7d'])('serves %s without a key', async (url) => {
+    const get = await dashboard()
+    expect((await get(url)).payload).toContain('dash')
+  })
+
+  it.each(['/api/nothing', '/v1/nothing'])('does not serve the page for %s', async (url) => {
+    const get = await dashboard()
+    expect((await get(url)).payload).not.toContain('dash')
   })
 })
 

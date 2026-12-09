@@ -165,10 +165,32 @@ describe('usage queries', () => {
     expect(sum(byModel)).toBe(150)
     expect(sum(timeline)).toBe(150)
     expect(timeline.map((t) => t.start - START)).toEqual([0, 24 * HOUR])
-    expect(sum(queries.sessions(db, {}, 10))).toBe(150)
-    expect(queries.sessions(db, {}, 10).map((s) => s.sessionId)).toEqual(['none', 'b', 'a'])
-    expect(queries.session(db, 'a', {}, 10).byModel.map((m) => m.model)).toEqual(['x', 'y'])
-    expect(queries.session(db, 'none', {}, 10).totals.input).toBe(80)
+    expect(sum(queries.sessions(db, {}, { limit: 10, offset: 0 }).sessions)).toBe(150)
+    expect(queries.sessions(db, {}, { limit: 10, offset: 0 }).sessions.map((s) => s.sessionId)).toEqual([
+      'none',
+      'b',
+      'a',
+    ])
+    expect(queries.session(db, 'a', {}).byModel.map((m) => m.model)).toEqual(['x', 'y'])
+    expect(queries.session(db, 'none', {}).totals.input).toBe(80)
+  })
+
+  it('pages sessions and requests, and filters requests by status', () => {
+    const db = seeded()
+    const last = queries.sessions(db, {}, { limit: 2, offset: 2 })
+    expect(last.total).toBe(3)
+    expect(last.sessions.map((s) => s.sessionId)).toEqual(['a'])
+
+    const second = queries.requests(db, 'a', {}, { limit: 1, offset: 1 })
+    expect(second.total).toBe(2)
+    expect(second.requests.map((r) => r.model)).toEqual(['x'])
+
+    const page = { limit: 10, offset: 0 }
+    expect(queries.requests(db, 'b', {}, page, 'ok')).toMatchObject({ total: 0, requests: [] })
+    expect(queries.requests(db, 'b', {}, page, 'failed').total).toBe(1)
+    expect(queries.requests(db, 'b', {}, page, 500).total).toBe(1)
+    // The codes on offer do not depend on the one chosen.
+    expect(queries.requests(db, 'b', {}, page, 'ok').statuses).toEqual([{ status: 500, count: 1 }])
   })
 
   it('filters by date range and starts days at the viewer midnight', () => {

@@ -1,0 +1,7 @@
+# Only to import existing providers.yaml and routers.yaml when the first run is in Docker:
+#   docker compose -f docker-compose.yml -f docker-compose.import.yml up --build
+services:
+  router:
+    volumes:
+      - ./providers.yaml:/app/providers.yaml
+      - ./routers.yaml:/app/routers.yaml

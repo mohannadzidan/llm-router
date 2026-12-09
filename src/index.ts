@@ -6,6 +6,7 @@ import { ConfigStore } from './config/store'
 import { databaseRecorder } from './usage/recorder'
 import { ModelRegistry } from './registry/model-registry'
 import { buildApp } from './app'
+import { resolveGatewayKey } from './gateway-key'
 import logger from './logger'
 
 function positiveNumber(value: string | undefined): number | undefined {
@@ -14,15 +15,13 @@ function positiveNumber(value: string | undefined): number | undefined {
 }
 
 async function main() {
-  const gatewayKey = process.env.GATEWAY_KEY
-  if (!gatewayKey) {
-    logger.error('GATEWAY_KEY is not set. Choose any long random string; clients must send it as x-gateway-key.')
-    process.exit(1)
-  }
-
   const dataDir = path.resolve(process.env.DATA_DIR ?? 'data')
-  let db, store, config
+  let db, store, config, gatewayKey
   try {
+    const resolved = resolveGatewayKey(dataDir, process.env.GATEWAY_KEY)
+    gatewayKey = resolved.key
+    // The path only: logs are kept and shared more freely than the key file.
+    if (resolved.created) logger.info(`Generated a gateway key in ${resolved.file}`)
     db = openDatabase(path.join(dataDir, 'router.db'))
     store = new ConfigStore(db, secretBox(loadSecretKey(path.join(dataDir, 'secret.key'))))
     store.importOnce(process.cwd())
@@ -43,7 +42,7 @@ async function main() {
     timeouts: { ...(firstOutputMs && { firstOutputMs }), ...(requestMs && { requestMs }) },
   })
 
-  const port = parseInt(process.env.PORT ?? '3000', 10)
+  const port = parseInt(process.env.PORT ?? '28799', 10)
   const host = process.env.HOST ?? '127.0.0.1'
   try {
     await app.listen({ port, host })

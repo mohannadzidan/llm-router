@@ -5,15 +5,23 @@
   "keywords": [],
   "license": "ISC",
   "author": "",
+  "bin": {
+    "lrclaude": "bin/lrclaude.js"
+  },
   "main": "index.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && pnpm --filter dashboard build",
     "start": "node dist/index.js",
-    "dev": "tsc -p tsconfig.json && node dist/index.js",
+    "dev": "pnpm build && node dist/index.js",
     "test": "vitest",
     "lint": "oxlint",
     "format": "oxfmt",
-    "format:check": "oxfmt --check"
+    "format:check": "oxfmt --check",
+    "build:server": "tsc -p tsconfig.json",
+    "dev:dashboard": "pnpm --filter dashboard dev",
+    "test:dashboard": "pnpm --filter dashboard test",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter dashboard typecheck",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.71",

@@ -53,6 +53,12 @@ export function buildApp(registry: ModelRegistry, options: AppOptions): FastifyI
   if (options.admin) registerAdminRoutes(app, options.admin.db, options.admin.store, registry)
   if (options.dashboardDir && fs.existsSync(options.dashboardDir)) {
     app.register(fastifyStatic, { root: options.dashboardDir })
+    // The dashboard routes in the browser, so its other URLs get the same page.
+    app.setNotFoundHandler((request, reply) => {
+      const wantsPage = request.method === 'GET' && !/^\/(api|v1)(\/|\?|$)/.test(request.url)
+      if (wantsPage && request.headers.accept?.includes('text/html')) return reply.sendFile('index.html')
+      return reply.code(404).send({ error: { message: 'Not found', type: 'not_found_error' } })
+    })
   }
 
   return app

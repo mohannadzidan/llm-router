@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest'
+import { addModels, move, targetOptions, toDocument } from './draft'
+import { cacheHitRate, fillBuckets, parsePeriod, rangeQuery, resolvePeriod } from './range'
+
+const model = { name: ' m ', upstreamName: '', maxOutputTokens: null, reasoningEffort: null }
+const provider = {
+  id: 1,
+  type: 'openai',
+  name: 'nv',
+  baseUrl: '',
+  auth: null,
+  models: [model],
+  keyPreview: 'abc',
+  apiKey: '  ',
+}
+
+describe('toDocument', () => {
+  it('drops read-only fields and an untouched key', () => {
+    const [sent] = toDocument({ revision: 1, providers: [provider], routers: [] }).providers
+    expect(sent).toEqual({
+      id: 1,
+      type: 'openai',
+      name: 'nv',
+      baseUrl: null,
+      auth: null,
+      models: [{ name: 'm', upstreamName: null, maxOutputTokens: null, reasoningEffort: null }],
+    })
+  })
+
+  it('sends a newly typed key', () => {
+    const [sent] = toDocument({ revision: 1, providers: [{ ...provider, apiKey: 'new' }], routers: [] }).providers
+    expect(sent).toHaveProperty('apiKey', 'new')
+  })
+})
+
+describe('addModels', () => {
+  it('drops empty rows and skips what is already there', () => {
+    const empty = { name: '', upstreamName: null, maxOutputTokens: null, reasoningEffort: null }
+    const alias = { ...empty, name: 'short', upstreamName: 'org/long' }
+    expect(addModels([empty, alias], ['org/long', 'new']).map((m) => m.name)).toEqual(['short', 'new'])
+  })
+})
+
+describe('chains', () => {
+  it('lists each reference once', () => {
+    expect(targetOptions([provider, provider, { ...provider, name: null }])).toEqual(['nv:m', 'openai:m'])
+  })
+
+  it('reorders within bounds', () => {
+    expect(move(['a', 'b', 'c'], 2, 0)).toEqual(['c', 'a', 'b'])
+    expect(move(['a', 'b'], 0, -1)).toEqual(['a', 'b'])
+  })
+})
+
+describe('time ranges', () => {
+  const zero = { requests: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+
+  it('fills quiet periods up to now', () => {
+    const filled = fillBuckets([{ ...zero, start: 30, input: 1 }], 10, 5, 55)
+    expect(filled.map((b) => [b.start, b.input])).toEqual([
+      [10, 0],
+      [20, 0],
+      [30, 1],
+      [40, 0],
+      [50, 0],
+    ])
+  })
+
+  it('has no start for all time', () => {
+    expect(rangeQuery({ range: 'all' }, 1_000)).not.toContain('from=')
+    expect(rangeQuery({ range: '24h' }, 100_000_000)).toContain('from=13560000')
+    expect(rangeQuery({ range: '24h' }, 100_010_000)).toBe(rangeQuery({ range: '24h' }, 100_000_000))
+  })
+
+  it('covers both ends of a custom range, in either order', () => {
+    const days = { from: new Date(2026, 0, 1).getTime(), to: new Date(2026, 0, 11).getTime(), bucket: 'day' }
+    expect(resolvePeriod({ range: 'custom', from: '2026-01-01', to: '2026-01-10' }, 0)).toEqual(days)
+    expect(resolvePeriod({ range: 'custom', from: '2026-01-10', to: '2026-01-01' }, 0)).toEqual(days)
+    expect(resolvePeriod({ range: 'custom', from: '2026-01-01', to: '2026-01-01' }, 0).bucket).toBe('hour')
+  })
+
+  it('does not skip the first period of a range that starts on it', () => {
+    const filled = fillBuckets([{ ...zero, start: 30 }], 10, 10, 39)
+    expect(filled.map((b) => b.start)).toEqual([10, 20, 30])
+  })
+
+  it('falls back to a week and measures cache use', () => {
+    expect(parsePeriod({ range: 'nope' })).toEqual({ range: '7d' })
+    expect(parsePeriod({ range: 'custom', from: '2026-01-01' })).toEqual({ range: '7d' })
+    expect(cacheHitRate({ ...zero, input: 1, cacheRead: 3 })).toBe(0.75)
+    expect(cacheHitRate(zero)).toBe(0)
+  })
+})

@@ -111,15 +111,15 @@ Same rule as above: a task is done when its checks pass and its box is ticked.
 
 ## Phase 6: dashboard
 
-- [ ] **D7. Scaffold** (needs: D1)
+- [x] **D7. Scaffold** (needs: D1)
   - `dashboard/` created with `npx shadcn@latest init --preset b7kBsEsHYJ --template vite --pointer` (Tailwind CSS v4).
   - The router serves the built app; Vite proxies to the router in development.
   - Check: it builds, lints and loads behind a gateway key prompt.
-- [ ] **D8. Usage views** (needs: D5, D7)
+- [x] **D8. Usage views** (needs: D5, D7)
   - Overview: totals and a chart over time across all models, plus a per-model breakdown.
   - Sessions: a list with totals, and each session's per-model breakdown and requests.
   - Check: figures match the API; empty and error states are shown.
-- [ ] **D9. Configuration views** (needs: D6, D7)
+- [x] **D9. Configuration views** (needs: D6, D7)
   - Providers, keys and models; fallback chains with reordering.
   - Check: a change made in the browser is used by the next request.
 - [ ] **D10. End-to-end** (needs: D8, D9)

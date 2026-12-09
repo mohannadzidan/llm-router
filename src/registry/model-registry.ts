@@ -19,6 +19,7 @@ export interface Model {
 export class ModelRegistry {
   private routerMap: Map<string, Model[]> = new Map()
   private instances: Map<string, Model> = new Map()
+  private byReference: Map<string, Model[]> = new Map()
   private readonly subscriptionModels: Map<string, Model> = new Map()
 
   constructor(
@@ -71,6 +72,8 @@ export class ModelRegistry {
       routerMap.set(router.name, models)
     }
 
+    this.byReference = modelInstances
+
     this.instances = next
     this.routerMap = routerMap
   }
@@ -102,7 +105,8 @@ export class ModelRegistry {
     return Array.from(this.routerMap.keys())
   }
 
+  /** A router's chain, or the keys of one model asked for as `provider:model`. */
   getModelsForRouter(routerName: string): Model[] {
-    return this.routerMap.get(routerName) ?? []
+    return this.routerMap.get(routerName) ?? this.byReference.get(routerName) ?? []
   }
 }

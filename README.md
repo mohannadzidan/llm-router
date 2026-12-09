@@ -10,7 +10,7 @@ The router serves two APIs:
 - **OpenAI** (`POST /v1/chat/completions`, `GET /v1/models`), for any OpenAI-compatible client.
 - **Anthropic** (`POST /v1/messages`), for Claude Code, including on your Claude subscription.
 
-You configure two files:
+Configuration is edited in the [dashboard](#dashboard). To start from files instead, write these two before the first run:
 
 **`providers.yaml`** — your inventory of API keys and the models available under each one. Multiple keys for the same provider are defined as separate entries. Each `(key, model)` combination is an independent unit with its own circuit breaker.
 
@@ -49,13 +49,72 @@ You configure two files:
     - openai:llama3.2             # local fallback
 ```
 
-Start the router with `GATEWAY_KEY` set, point an OpenAI-compatible client at `http://localhost:3000/v1` with that key as its API key, and use `smart` as the model name.
+Start the router with `GATEWAY_KEY` set, point an OpenAI-compatible client at `http://localhost:28799/v1` with that key as its API key, and use `smart` as the model name.
 
 ```sh
 cp .env.example .env   # then fill in GATEWAY_KEY
 pnpm install
 pnpm dev
 ```
+
+---
+
+## Quick start
+
+```sh
+pnpm install
+docker compose up -d --build        # or: pnpm dev
+ln -s "$PWD/bin/lrclaude.js" ~/.local/bin/lrclaude   # once
+lrclaude
+```
+
+`lrclaude` is Claude Code on your subscription, routed through the router. It reads the gateway key, adds the router's models to `/model` and passes your arguments on (`lrclaude --resume`). There is nothing to export, and models you add in the dashboard appear the next time you start it.
+
+The router generates the gateway key on first start, in `data/gateway.key`. `lrclaude --gateway-key` prints it for signing in to the dashboard. Set `LR_URL` if the router isn't at `http://127.0.0.1:28799`, or `LR_DATA_DIR` if its data folder isn't `./data`.
+
+Adding models to `/model` needs Claude Code 2.1.242 or later.
+
+---
+
+## Dashboard
+
+Open `http://127.0.0.1:28799` and sign in with the key from `lrclaude --gateway-key`.
+
+- **Overview:** input, output, cache read and cache write tokens over time and per model.
+- **Sessions:** the same figures per Claude Code session, and each session's requests.
+- **Configuration:** providers, keys, models and fallback chains. Changes apply without a restart.
+
+Prompts and responses are never recorded.
+
+### Where things are stored
+
+Configuration and usage live in `data/router.db`. Keys are encrypted with `data/secret.key`; if that file is lost, enter the keys again. The first characters of each key (at most 12) are kept readable so you can tell them apart.
+
+The router imports `providers.yaml` and `routers.yaml` the first time it finds them and adds a notice to the top of each. **After that, edits to those files have no effect:** change settings in the dashboard.
+
+### Developing the dashboard
+
+Run the router with `pnpm dev`, then `pnpm dev:dashboard` in a second terminal. `pnpm test`, `pnpm test:dashboard run`, `pnpm typecheck`, `pnpm lint` and `pnpm format:check` cover the repository.
+
+---
+
+## Docker
+
+One container runs the router and serves the dashboard.
+
+```sh
+docker compose up -d --build
+```
+
+Open `http://127.0.0.1:28799`. Set `ROUTER_PORT` to use another port. Data is kept in `./data`, the same folder `pnpm dev` uses, so don't run both at once. The container runs as user 1000, which must be able to write there.
+
+If you have `providers.yaml` and `routers.yaml` that were never imported, start once with:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.import.yml up --build
+```
+
+A model server on your own machine is `host.docker.internal` from inside the container, not `localhost`. On Linux that server must also listen on more than `127.0.0.1`.
 
 ---
 
@@ -68,7 +127,7 @@ The router also serves Anthropic's `POST /v1/messages`, so Claude Code can use i
 GATEWAY_KEY=<long random string> pnpm dev
 
 # Claude Code
-ANTHROPIC_BASE_URL=http://127.0.0.1:3000 \
+ANTHROPIC_BASE_URL=http://127.0.0.1:28799 \
 ANTHROPIC_CUSTOM_HEADERS="x-gateway-key: <the same string>" \
 claude
 ```
@@ -184,9 +243,10 @@ When a `provider:model` reference matches multiple `providers.yaml` entries (sam
 
 | Variable | Default | Description |
 |---|---|---|
-| `GATEWAY_KEY` | none, required | Password clients must send |
+| `GATEWAY_KEY` | generated | Password clients must send. Generated in `DATA_DIR/gateway.key` if unset |
 | `HOST` | `127.0.0.1` | Address to listen on |
-| `PORT` | `3000` | Port to listen on |
+| `PORT` | `28799` | Port to listen on |
+| `DATA_DIR` | `data` | Where the database and the key that encrypts your keys are kept |
 | `FIRST_OUTPUT_TIMEOUT_MS` | `60000` | Streaming: longest silence from the provider |
 | `REQUEST_TIMEOUT_MS` | `600000` | Non-streaming: longest wait for the response |
 | `LOG_LEVEL` | `info` | `trace` / `debug` / `info` / `warn` / `error` |

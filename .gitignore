@@ -4,4 +4,5 @@ providers.yaml
 routers.yaml
 .env
 *.log
-data/
+data/*
+!data/.gitkeep

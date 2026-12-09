@@ -28,6 +28,17 @@ const within = ({ from, to }: Range, ...more: SQL[]) =>
     ...more,
   )
 
+export interface Page {
+  limit: number
+  offset: number
+}
+
+/** `ok`, `failed`, or one HTTP status code. */
+export type StatusFilter = 'ok' | 'failed' | number
+
+const withStatus = (status: StatusFilter) =>
+  status === 'ok' ? lt(usage.status, 400) : status === 'failed' ? gte(usage.status, 400) : eq(usage.status, status)
+
 const ofSession = (id: string) => (id === NO_SESSION ? isNull(usage.sessionId) : eq(usage.sessionId, id))
 
 export function summary(db: Db, range: Range, bucket: 'hour' | 'day', offsetMinutes: number) {
@@ -54,7 +65,7 @@ export function summary(db: Db, range: Range, bucket: 'hour' | 'day', offsetMinu
   }
 }
 
-export function sessions(db: Db, range: Range, limit: number) {
+export function sessions(db: Db, range: Range, { limit, offset }: Page) {
   const lastAt = sql<number>`max(${usage.createdAt})`
   const list = db
     .select({ sessionId: usage.sessionId, firstAt: sql<number>`min(${usage.createdAt})`, lastAt, ...totals })
@@ -63,11 +74,20 @@ export function sessions(db: Db, range: Range, limit: number) {
     .groupBy(usage.sessionId)
     .orderBy(desc(lastAt))
     .limit(limit)
+    .offset(offset)
     .all()
-  return list.map((row) => ({ ...row, sessionId: row.sessionId ?? NO_SESSION }))
+  // The `group by` keeps requests without a session as one group, so count that group too.
+  const { total } = db
+    .select({
+      total: sql<number>`count(distinct ${usage.sessionId}) + coalesce(max(${usage.sessionId} is null), 0)`,
+    })
+    .from(usage)
+    .where(within(range))
+    .get()!
+  return { sessions: list.map((row) => ({ ...row, sessionId: row.sessionId ?? NO_SESSION })), total }
 }
 
-export function session(db: Db, id: string, range: Range, limit: number) {
+export function session(db: Db, id: string, range: Range) {
   const where = within(range, ofSession(id))
   return {
     totals: db.select(totals).from(usage).where(where).get()!,
@@ -77,6 +97,29 @@ export function session(db: Db, id: string, range: Range, limit: number) {
       .where(where)
       .groupBy(usage.provider, usage.model)
       .all(),
-    requests: db.select().from(usage).where(where).orderBy(desc(usage.createdAt), desc(usage.id)).limit(limit).all(),
+  }
+}
+
+/** One page of a session's requests, with the status codes that can be filtered on. */
+export function requests(db: Db, id: string, range: Range, { limit, offset }: Page, status?: StatusFilter) {
+  const all = within(range, ofSession(id))
+  const where = status === undefined ? all : and(all, withStatus(status))
+  return {
+    requests: db
+      .select()
+      .from(usage)
+      .where(where)
+      .orderBy(desc(usage.createdAt), desc(usage.id))
+      .limit(limit)
+      .offset(offset)
+      .all(),
+    total: db.select({ total: totals.requests }).from(usage).where(where).get()!.total,
+    statuses: db
+      .select({ status: usage.status, count: totals.requests })
+      .from(usage)
+      .where(all)
+      .groupBy(usage.status)
+      .orderBy(usage.status)
+      .all(),
   }
 }

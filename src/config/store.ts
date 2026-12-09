@@ -4,8 +4,9 @@ import type { Db } from '../db'
 import { meta, models, providers, routers, routerTargets } from '../db/schema'
 import { keyPreview, type SecretBox } from '../db/secrets'
 import logger from '../logger'
-import { ConfigError, readConfigFiles, validateConfig } from './loader'
-import type { Config, ProviderEntry, ProviderName } from './types'
+import { ConfigError, readConfigFiles, retireConfigFiles, validateConfig } from './loader'
+import { PROVIDERS, type Config, type ProviderEntry, type ProviderName } from './types'
+import type { DiscoveryTarget } from './discover'
 
 /** Environment variables the dashboard may point a provider at. */
 const KEY_VARIABLE = /^\$\{(?!GATEWAY_KEY\})[A-Za-z_]\w*_(KEY|TOKEN)(_\d+)?\}$/
@@ -26,7 +27,7 @@ export const documentSchema = z.strictObject({
       apiKey: optionalText,
       models: z.array(
         z.strictObject({
-          name: z.string().min(1),
+          name: z.string().min(1, 'enter a model name'),
           upstreamName: optionalText,
           maxOutputTokens: z.number().int().positive().nullish(),
           reasoningEffort: optionalText,
@@ -38,6 +39,15 @@ export const documentSchema = z.strictObject({
 })
 
 export type ConfigDocument = z.infer<typeof documentSchema>
+
+/** The provider being edited, saved or not, whose models are to be listed. */
+export const discoverySchema = z.strictObject({
+  id: z.number().int().nullish(),
+  type: z.enum(PROVIDERS),
+  baseUrl: optionalText,
+  auth: optionalText,
+  apiKey: optionalText,
+})
 
 export class StaleRevisionError extends Error {
   constructor() {
@@ -117,9 +127,13 @@ export class ConfigStore {
     return row.keyReference ?? (row.keyEncrypted === null ? undefined : this.secrets.open(row.keyEncrypted))
   }
 
-  /** Imports the YAML files the first time the database is used. */
+  /**
+   * Imports the YAML files the first time they are found, unless the dashboard has
+   * already been used. Imported files are marked as no longer read.
+   */
   importOnce(rootDir: string): void {
-    if (this.metaValue('imported')) return
+    if (this.metaValue('imported')) return retireConfigFiles(rootDir)
+    if (this.revision() > 0) return
     const errors: string[] = []
     const raw = readConfigFiles(rootDir, errors)
     // Validate before storing anything; this also rejects unknown settings.
@@ -143,13 +157,14 @@ export class ConfigStore {
       targets: r.models,
     }))
 
+    if (entries.length === 0 && chains.length === 0) return
+
     this.db.transaction(() => {
       this.write(entries, chains)
       this.db.insert(meta).values({ key: 'imported', value: new Date().toISOString() }).run()
     })
-    if (entries.length > 0) {
-      logger.info('Imported providers.yaml and routers.yaml into the database. The files are no longer read.')
-    }
+    logger.info('Imported providers.yaml and routers.yaml into the database. The files are no longer read.')
+    retireConfigFiles(rootDir)
   }
 
   /** The configuration to route with. */
@@ -203,6 +218,32 @@ export class ConfigStore {
       })),
       routers: this.chains(),
     }
+  }
+
+  /** What to call to list a provider's models. A stored key only goes to the address it was saved for. */
+  discoveryTarget(input: z.infer<typeof discoverySchema>): DiscoveryTarget {
+    const existing = input.id ? this.rows().find((row) => row.id === input.id) : undefined
+    const fail = (message: string): never => {
+      throw new ConfigError([message])
+    }
+
+    let key = input.apiKey ?? undefined
+    if (key !== undefined && isReference(key)) {
+      if (!KEY_VARIABLE.test(key)) fail('A reference must name a variable ending in _KEY or _TOKEN')
+    } else if (key === undefined) {
+      if (!existing) fail('Enter the key first')
+      if ((input.baseUrl ?? null) !== existing!.baseUrl || input.type !== existing!.type) {
+        fail('Enter the key again to fetch from a different type or base URL')
+      }
+      key = this.storedKey(existing!)
+    }
+    if (key && isReference(key)) key = this.env[key.slice(2, -1)]
+    if (!key) fail('The key is not available')
+
+    if (input.type === 'anthropic-compatible' && !input.baseUrl) fail('Enter the base URL first')
+    if (input.baseUrl && !/^https?:\/\//.test(input.baseUrl)) fail('The base URL must start with http:// or https://')
+
+    return { type: input.type, baseUrl: input.baseUrl ?? undefined, auth: input.auth ?? undefined, key: key! }
   }
 
   /** Replaces the configuration, or throws and leaves it as it was. */
