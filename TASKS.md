@@ -65,5 +65,5 @@ A task is done when its checks pass as automated tests (against a fake provider,
 
 ## Later cleanup
 
-- [ ] **T14. Config validation with a schema, `${ENV_VAR}` keys, single provider list and logger** (needs: T1)
-- [ ] **T15. README update** (needs: T13)
+- [x] **T14. Config validation with a schema, `${ENV_VAR}` keys, single provider list and logger** (needs: T1)
+- [x] **T15. README update** (needs: T13)

@@ -5,28 +5,31 @@ In nature, ants are fault-tolerant routers. When a path is blocked, they don't s
 
 ## How It Works
 
-The router exposes a standard OpenAI-compatible API (`POST /v1/chat/completions`, `GET /v1/models`). Clients send requests exactly as they would to OpenAI — same headers, same body shape, same streaming format.
+The router serves two APIs:
+
+- **OpenAI** (`POST /v1/chat/completions`, `GET /v1/models`), for any OpenAI-compatible client.
+- **Anthropic** (`POST /v1/messages`), for Claude Code, including on your Claude subscription.
 
 You configure two files:
 
-**`providers.yaml`** — your inventory of API keys and the models available under each one. Multiple keys for the same provider are defined as separate entries. Each `(key, model)` combination is an independent unit with its own throttle state.
+**`providers.yaml`** — your inventory of API keys and the models available under each one. Multiple keys for the same provider are defined as separate entries. Each `(key, model)` combination is an independent unit with its own circuit breaker.
 
-**`routers.yaml`** — named routing profiles. Each profile is an ordered list of `provider:model` references. When all models in a profile are available, the first one wins. When the first is throttled, the second is tried. And so on.
+**`routers.yaml`** — named routing profiles. Each profile is an ordered list of `provider:model` references. The first model in the list answers. If it fails, or its breaker is open, the next is tried.
 
 ```yaml
 # providers.yaml
 - provider: anthropic
-  api_key: sk-ant-key1
+  api_key: ${ANTHROPIC_KEY_1}
   models:
     - claude-opus-4-5
 
 - provider: anthropic
-  api_key: sk-ant-key2
+  api_key: ${ANTHROPIC_KEY_2}
   models:
     - claude-opus-4-5
 
 - provider: groq
-  api_key: gsk_...
+  api_key: ${GROQ_API_KEY}
   models:
     - llama-3.3-70b-versatile
 
@@ -46,7 +49,13 @@ You configure two files:
     - openai:llama3.2             # local fallback
 ```
 
-Point any OpenAI-compatible client at `http://localhost:3000` and use `smart` as the model name. The router resolves the rest.
+Start the router with `GATEWAY_KEY` set, point an OpenAI-compatible client at `http://localhost:3000/v1` with that key as its API key, and use `smart` as the model name.
+
+```sh
+cp .env.example .env   # then fill in GATEWAY_KEY
+pnpm install
+pnpm dev
+```
 
 ---
 
@@ -72,7 +81,7 @@ To fall back to the same model on another platform, define a router named after 
 # providers.yaml
 - provider: anthropic-compatible
   name: openrouter
-  api_key: sk-or-...
+  api_key: ${OPENROUTER_API_KEY}
   base_url: https://openrouter.ai/api
   models: [claude-sonnet-5-5]
   model_map:
@@ -95,7 +104,7 @@ Fallback requests are billed to that platform. Your Claude login is only ever se
 # providers.yaml
 - provider: openai
   name: nvidia
-  api_key: nvapi-...
+  api_key: ${NVIDIA_API_KEY}
   base_url: https://integrate.api.nvidia.com/v1
   models: [<model id from the provider>]
   max_output_tokens: 8192   # optional, for models that reject Claude Code's large max_tokens
@@ -134,12 +143,11 @@ On `/v1/messages`, a request with a single target is always sent and the provide
 
 **Multiple keys, one endpoint.** You have two Alibaba keys and three Groq keys spread across different accounts. Define them all in `providers.yaml`. Create a router that cycles through them in priority order. The one that's available answers. You stop thinking about which key to use.
 
-**Local fallback when the cloud is unavailable.** Production traffic goes to Anthropic. If it's throttled or down, requests fall to Groq. If that's also unavailable, a local Ollama instance picks up the work. One config, no manual switching.
+**Local fallback when the cloud is unavailable.** Traffic goes to Anthropic. If it's throttled or down, requests fall to Groq. If that's also unavailable, a local Ollama instance picks up the work. One config, no manual switching.
 
+**Cost-aware prioritization.** Put cheaper models earlier in a router's list. Requests resolve against the cheaper option by default. Expensive models serve as fallbacks.
 
-**Cost-aware prioritization.** Put cheaper models earlier in a router's list. Requests resolve against the cheaper option by default. Expensive models serve as fallbacks
-
-**Free-tier drain.** Providers like Groq and Google give generous free daily quotas that reset at UTC midnight. Put those models first in your router. They absorb the bulk of your daily request volume. Paid capacity only activates when free capacity is exhausted.
+**Free-tier drain.** Put models with free quotas first in your router. Paid capacity is used only while they are refusing requests.
 
 ---
 
@@ -150,7 +158,7 @@ On `/v1/messages`, a request with a single target is always sent and the provide
 | Field | Required | Description |
 |---|---|---|
 | `provider` | Yes | One of: `openai`, `anthropic`, `groq`, `together`, `google`, `anthropic-compatible` |
-| `api_key` | Yes | Literal API key value |
+| `api_key` | Yes | The key, or `${NAME}` to read it from the environment or `.env` |
 | `models` | Yes | List of model identifiers available under this key |
 | `base_url` | No | `openai`: overrides the endpoint — use for Ollama, LM Studio, vLLM. Required for `anthropic-compatible` |
 | `name` | No | Prefix for router references, instead of the provider type |
@@ -159,7 +167,9 @@ On `/v1/messages`, a request with a single target is always sent and the provide
 | `max_output_tokens` | No | Translated providers only: upper limit for `max_tokens` |
 | `reasoning_effort` | No | `openai` only: sent with every request |
 
-> **This file contains secrets. Add it to `.gitignore` immediately. It is never committed to version control.**
+`base_url` accepts `${NAME}` too. Unknown settings are rejected, so that typos don't pass silently.
+
+> **This file may contain secrets. It is listed in `.gitignore`; keep it that way.**
 
 ### `routers.yaml`
 
@@ -200,6 +210,10 @@ Returns the list of named routers as an OpenAI-compatible model list.
 }
 ```
 
+### `POST /v1/messages`
+
+Anthropic's Messages API. `model` is a router name, or any `claude-*` model for your subscription. `POST /v1/messages/count_tokens` works for Anthropic-format targets. Errors use Anthropic's shape.
+
 ### `POST /v1/chat/completions`
 
 Standard OpenAI chat completions. The `model` field must be the name of a defined router. `temperature`, `max_tokens`, `top_p`, `stop`, `tools`, `tool_choice`, `frequency_penalty`, `presence_penalty` and `seed` are forwarded. Other fields are dropped with a warning.
@@ -226,7 +240,9 @@ Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI
 | Groq | `groq` |
 | Together AI | `together` |
 | Google Gemini | `google` |
-| Ollama / LM Studio / vLLM | `openai` + `base_url` |
+| Ollama / LM Studio / vLLM / NVIDIA | `openai` + `base_url` |
+| OpenRouter and other Anthropic-compatible APIs | `anthropic-compatible` + `base_url` (`/v1/messages` only) |
+| Your Claude subscription | built in, as `claude-subscription:<model>` (`/v1/messages` only) |
 
 ---
 
@@ -234,7 +250,7 @@ Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI
 
 `llm-router` is intended for local use. It listens on `127.0.0.1` by default and is not hardened for public internet exposure.
 
-- `providers.yaml` must be gitignored. It contains literal API key values.
+- Keep `providers.yaml` and `.env` out of version control. Both are in `.gitignore`.
 - API keys are never logged. Log entries that reference a key use only its last 4 characters.
 - Every request needs the gateway key, in `x-gateway-key`. The OpenAI routes also accept it as a bearer token, so OpenAI clients can use it as their API key.
 

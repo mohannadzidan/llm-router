@@ -7,12 +7,12 @@ import { loadConfig } from './loader'
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }) })
 
-function load(providers?: string, routers?: string) {
+function load(providers?: string, routers?: string, env: NodeJS.ProcessEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'router-config-'))
   dirs.push(dir)
   if (providers !== undefined) fs.writeFileSync(path.join(dir, 'providers.yaml'), providers)
   if (routers !== undefined) fs.writeFileSync(path.join(dir, 'routers.yaml'), routers)
-  return loadConfig(dir)
+  return loadConfig(dir, env)
 }
 
 describe('loadConfig', () => {
@@ -31,6 +31,26 @@ describe('loadConfig', () => {
 
   it('requires a base_url for compatible providers', () => {
     expect(() => load(`- {provider: anthropic-compatible, api_key: k, models: [m]}`)).toThrow('needs a base_url')
+  })
+
+  const entry = (apiKey: string) => `- {provider: openai, api_key: "${apiKey}", models: [m]}`
+
+  it('reads a key from the environment', () => {
+    expect(load(entry('${NV_KEY}'), undefined, { NV_KEY: 'secret' }).providers[0].api_key).toBe('secret')
+  })
+
+  it('names a missing environment variable', () => {
+    expect(() => load(entry('${NV_KEY}'))).toThrow('environment variable NV_KEY is not set')
+  })
+
+  it('does not echo file contents on a YAML syntax error', () => {
+    const broken = '- provider: openai\n  api_key: sk-SECRET\n  models: [m\n'
+    expect(() => load(broken)).toThrow(/invalid YAML at line/)
+    expect(() => load(broken)).not.toThrow(/SECRET/)
+  })
+
+  it('rejects unknown settings', () => {
+    expect(() => load('- {provider: openai, api_key: k, models: [m], base_ulr: x}')).toThrow('base_ulr')
   })
 
   it('reports empty entries instead of crashing', () => {
