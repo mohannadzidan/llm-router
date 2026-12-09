@@ -36,7 +36,12 @@ function parseList<T>(schema: z.ZodType<T>, items: unknown[], file: string, erro
 export function loadConfig(rootDir: string = process.cwd(), env: NodeJS.ProcessEnv = process.env): Config {
   const errors: string[] = []
 
-  const providers = parseList(providerSchema(env), loadYaml(rootDir, 'providers.yaml', errors), 'providers.yaml', errors)
+  const providers = parseList(
+    providerSchema(env),
+    loadYaml(rootDir, 'providers.yaml', errors),
+    'providers.yaml',
+    errors,
+  )
   const routers = parseList(routerSchema, loadYaml(rootDir, 'routers.yaml', errors), 'routers.yaml', errors)
 
   const names = new Set<string>()
@@ -47,9 +52,10 @@ export function loadConfig(rootDir: string = process.cwd(), env: NodeJS.ProcessE
     for (const ref of router.models) {
       const [prefix, ...rest] = ref.split(':')
       const model = rest.join(':')
-      const found = prefix === SUBSCRIPTION
-        ? model.startsWith('claude-')
-        : providers.some(p => (p.name ?? p.provider) === prefix && p.models.includes(model))
+      const found =
+        prefix === SUBSCRIPTION
+          ? model.startsWith('claude-')
+          : providers.some((p) => (p.name ?? p.provider) === prefix && p.models.includes(model))
       if (!found) errors.push(`routers.yaml: model reference "${ref}" not found in any providers.yaml entry`)
     }
   }

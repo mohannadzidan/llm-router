@@ -12,7 +12,10 @@ export function registerChatRoute(app: FastifyInstance, registry: ModelRegistry,
 
     if (!body || typeof body !== 'object' || typeof body.model !== 'string' || !Array.isArray(body.messages)) {
       return reply.code(400).send({
-        error: { message: 'Request body must include model (string) and messages (array)', type: 'invalid_request_error' },
+        error: {
+          message: 'Request body must include model (string) and messages (array)',
+          type: 'invalid_request_error',
+        },
       })
     }
 

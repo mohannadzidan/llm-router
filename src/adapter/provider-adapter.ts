@@ -11,9 +11,7 @@ import type { Attempt } from '../router/fallback'
 import type { SdkOptions } from './request'
 import type { Format } from './format'
 
-export type AdapterValue =
-  | { stream: false; body: object }
-  | { stream: true; chunks: AsyncGenerator<unknown> }
+export type AdapterValue = { stream: false; body: object } | { stream: true; chunks: AsyncGenerator<unknown> }
 
 export interface CallContext {
   signal?: AbortSignal
@@ -70,9 +68,7 @@ export async function callAdapter(
   if (cap !== undefined) {
     options = { ...options, maxOutputTokens: Math.min(options.maxOutputTokens ?? cap, cap) }
   }
-  const providerOptions = model.reasoningEffort
-    ? { openai: { reasoningEffort: model.reasoningEffort } }
-    : undefined
+  const providerOptions = model.reasoningEffort ? { openai: { reasoningEffort: model.reasoningEffort } } : undefined
   const sdkModel = createSdkModel(model)
   const limit = deadline(context.signal, stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs)
 
@@ -117,7 +113,10 @@ export async function callAdapter(
     const { part, failure } = await next()
     if (failure || !part) {
       limit.clear()
-      return { ok: false, failure: failure ?? { kind: 'transient', status: 502, message: 'Provider returned an empty stream' } }
+      return {
+        ok: false,
+        failure: failure ?? { kind: 'transient', status: 502, message: 'Provider returned an empty stream' },
+      }
     }
     limit.reset()
     if (OUTPUT_PARTS.has(part.type)) first = part

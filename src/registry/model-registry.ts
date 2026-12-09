@@ -47,7 +47,7 @@ export class ModelRegistry {
     }
 
     for (const router of config.routers) {
-      const models = router.models.flatMap(ref => {
+      const models = router.models.flatMap((ref) => {
         const [prefix, ...rest] = ref.split(':')
         if (prefix === 'claude-subscription') return [this.subscription(rest.join(':'))]
         return modelInstances.get(ref) ?? []
@@ -60,7 +60,13 @@ export class ModelRegistry {
   subscription(model: string): Model {
     let instance = this.subscriptionModels.get(model)
     if (!instance) {
-      instance = { name: 'claude-subscription', provider: 'claude-subscription', model, upstreamModel: model, apiKey: '' }
+      instance = {
+        name: 'claude-subscription',
+        provider: 'claude-subscription',
+        model,
+        upstreamModel: model,
+        apiKey: '',
+      }
       this.subscriptionModels.set(model, instance)
     }
     return instance

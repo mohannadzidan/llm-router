@@ -35,7 +35,7 @@ function buildToolCallIdMap(messages: OpenAIMessage[]): Map<string, string> {
 /** For roles whose content is text only: joins OpenAI's array form into a string. */
 function textOf(content: OpenAIMessage['content']): string {
   if (!Array.isArray(content)) return content ?? ''
-  return content.map(part => part.text ?? '').join('')
+  return content.map((part) => part.text ?? '').join('')
 }
 
 export class BadRequestError extends Error {}
@@ -55,7 +55,7 @@ export function convertMessages(openaiMessages: unknown[]): ModelMessage[] {
       if (typeof msg.content === 'string' || msg.content == null) {
         result.push({ role: 'user', content: msg.content ?? '' })
       } else {
-        const parts = (msg.content as OpenAIContentPart[]).map(p => {
+        const parts = (msg.content as OpenAIContentPart[]).map((p) => {
           if (p.type === 'image_url' && p.image_url) {
             return { type: 'image' as const, image: new URL(p.image_url.url) }
           }
@@ -70,7 +70,7 @@ export function convertMessages(openaiMessages: unknown[]): ModelMessage[] {
       if (!msg.tool_calls || msg.tool_calls.length === 0) {
         result.push({ role: 'assistant', content: textOf(msg.content) } as AssistantModelMessage)
       } else {
-        const toolCallParts: ToolCallPart[] = msg.tool_calls.map(tc => {
+        const toolCallParts: ToolCallPart[] = msg.tool_calls.map((tc) => {
           let input: unknown
           try {
             input = JSON.parse(tc.function.arguments || '{}')
@@ -94,12 +94,14 @@ export function convertMessages(openaiMessages: unknown[]): ModelMessage[] {
       const rawContent = msg.content ?? ''
       result.push({
         role: 'tool',
-        content: [{
-          type: 'tool-result',
-          toolCallId,
-          toolName,
-          output: { type: 'text', value: typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent) },
-        }],
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId,
+            toolName,
+            output: { type: 'text', value: typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent) },
+          },
+        ],
       })
       continue
     }

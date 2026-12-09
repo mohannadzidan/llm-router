@@ -2,10 +2,19 @@ import http from 'http'
 import type { AddressInfo } from 'net'
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { chat, KEY, makeApp, openaiAt, route } from './testing/app'
-import { chatCompletion, chatStream, failure, startFakeProvider, type Behavior, type FakeProvider } from './testing/fake-provider'
+import {
+  chatCompletion,
+  chatStream,
+  failure,
+  startFakeProvider,
+  type Behavior,
+  type FakeProvider,
+} from './testing/fake-provider'
 
 let fake: FakeProvider
-afterEach(async () => { await fake?.close() })
+afterEach(async () => {
+  await fake?.close()
+})
 
 async function setup(handler: (index: number) => Behavior, keys = ['key-one', 'key-two']) {
   fake = await startFakeProvider((_req, i) => handler(i))
@@ -13,21 +22,25 @@ async function setup(handler: (index: number) => Behavior, keys = ['key-one', 'k
 }
 
 describe('fallback rules', () => {
-  it.each([[false], [true]])('returns a 400 without fallback (stream: %s)', async stream => {
+  it.each([[false], [true]])('returns a 400 without fallback (stream: %s)', async (stream) => {
     const { app } = await setup(() => failure(400))
     const res = await chat(app, { stream })
     expect(res.statusCode).toBe(400)
     expect(fake.seen).toHaveLength(1)
   })
 
-  it.each([[false], [true]])('moves on from a hung provider (stream: %s)', async stream => {
-    const { app } = await setup(i => (i === 0 ? { kind: 'hang' } : stream ? chatStream('ok') : chatCompletion('ok')))
+  it.each([[false], [true]])('moves on from a hung provider (stream: %s)', async (stream) => {
+    const { app } = await setup((i) => (i === 0 ? { kind: 'hang' } : stream ? chatStream('ok') : chatCompletion('ok')))
     const res = await chat(app, { stream })
     expect(res.payload).toContain('ok')
     expect(fake.seen).toHaveLength(2)
   })
 
-  it.each([[500, 500], [401, 401], [429, 429]])('reports %i when every target fails with it', async (upstream, expected) => {
+  it.each([
+    [500, 500],
+    [401, 401],
+    [429, 429],
+  ])('reports %i when every target fails with it', async (upstream, expected) => {
     const { app } = await setup(() => failure(upstream))
     expect((await chat(app)).statusCode).toBe(expected)
   })
@@ -46,14 +59,16 @@ describe('fallback rules', () => {
     expect(fake.seen).toHaveLength(3)
   })
 
-  it.each([[false], [true]])('aborts the provider call when the client leaves (stream: %s)', async stream => {
+  it.each([[false], [true]])('aborts the provider call when the client leaves (stream: %s)', async (stream) => {
     fake = await startFakeProvider(() => ({ kind: 'hang' }))
     const { app, registry } = makeApp(openaiAt(fake.url, 'key-one', 'key-two'), route)
     await app.listen({ port: 0, host: '127.0.0.1' })
     const { port } = app.server.address() as AddressInfo
 
     const req = http.request({
-      port, method: 'POST', path: '/v1/chat/completions',
+      port,
+      method: 'POST',
+      path: '/v1/chat/completions',
       headers: { 'content-type': 'application/json', 'x-gateway-key': KEY },
     })
     req.on('error', () => {})

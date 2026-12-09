@@ -19,8 +19,12 @@ export type RouteOutcome =
   | { type: 'streaming'; chunks: AsyncGenerator<unknown> }
   | RouterError
 
-const error = (statusCode: number, message: string, errorType = 'router_error'): RouterError =>
-  ({ type: 'error', statusCode, message, errorType })
+const error = (statusCode: number, message: string, errorType = 'router_error'): RouterError => ({
+  type: 'error',
+  statusCode,
+  message,
+  errorType,
+})
 
 export async function route(
   registry: ModelRegistry,
@@ -32,7 +36,7 @@ export async function route(
   if (all.length === 0) return error(400, `Unknown model: ${routerName}`, 'invalid_request_error')
 
   // Passthrough targets only speak the Anthropic format.
-  const targets = all.filter(m => m.provider !== 'claude-subscription' && m.provider !== 'anthropic-compatible')
+  const targets = all.filter((m) => m.provider !== 'claude-subscription' && m.provider !== 'anthropic-compatible')
   if (targets.length === 0) {
     return error(400, `Router '${routerName}' can only be used through /v1/messages`, 'invalid_request_error')
   }
@@ -47,15 +51,21 @@ export async function route(
   const { health } = registry
   const stream = request.stream === true
 
-  const result = await withFallback<AdapterValue>(targets, health, model =>
-    callAdapter(model, options, stream, {
-      ...context,
-      onStreamEnd: failure => {
-        if (!failure) health.success(model)
-        else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
-        else health.failure(model, failure.kind, failure.retryAfterMs)
+  const result = await withFallback<AdapterValue>(targets, health, (model) =>
+    callAdapter(
+      model,
+      options,
+      stream,
+      {
+        ...context,
+        onStreamEnd: (failure) => {
+          if (!failure) health.success(model)
+          else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
+          else health.failure(model, failure.kind, failure.retryAfterMs)
+        },
       },
-    }, openAiFormat(routerName)),
+      openAiFormat(routerName),
+    ),
   )
 
   if (result.ok) {

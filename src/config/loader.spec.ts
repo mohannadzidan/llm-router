@@ -5,7 +5,9 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { loadConfig } from './loader'
 
 const dirs: string[] = []
-afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }) })
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+})
 
 function load(providers?: string, routers?: string, env: NodeJS.ProcessEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'router-config-'))

@@ -3,9 +3,7 @@ import { convertMessages } from './messages'
 import logger from '../logger'
 
 type OpenAITool = { type: 'function'; function: { name: string; description?: string; parameters?: unknown } }
-type OpenAIToolChoice =
-  | 'auto' | 'none' | 'required'
-  | { type: 'function'; function: { name: string } }
+type OpenAIToolChoice = 'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } }
 
 export interface ChatRequest {
   model: string
@@ -24,12 +22,22 @@ export interface ChatRequest {
 }
 
 const KNOWN_FIELDS = new Set([
-  'model', 'messages', 'stream', 'temperature', 'max_tokens', 'top_p', 'stop',
-  'tools', 'tool_choice', 'frequency_penalty', 'presence_penalty', 'seed',
+  'model',
+  'messages',
+  'stream',
+  'temperature',
+  'max_tokens',
+  'top_p',
+  'stop',
+  'tools',
+  'tool_choice',
+  'frequency_penalty',
+  'presence_penalty',
+  'seed',
 ])
 
 export function buildSdkOptions(request: ChatRequest) {
-  const unknown = Object.keys(request).filter(key => !KNOWN_FIELDS.has(key))
+  const unknown = Object.keys(request).filter((key) => !KNOWN_FIELDS.has(key))
   if (unknown.length > 0) logger.warn({ fields: unknown }, 'Unsupported request fields dropped')
 
   let tools: ToolSet | undefined
@@ -44,9 +52,7 @@ export function buildSdkOptions(request: ChatRequest) {
   }
 
   const choice = request.tool_choice
-  const toolChoice = typeof choice === 'object'
-    ? { type: 'tool' as const, toolName: choice.function.name }
-    : choice
+  const toolChoice = typeof choice === 'object' ? { type: 'tool' as const, toolName: choice.function.name } : choice
 
   return {
     messages: convertMessages(request.messages),

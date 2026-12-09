@@ -62,9 +62,8 @@ export class CircuitBreaker<T extends object> {
     // Requests already in flight when the breaker opened must not double the cooldown.
     if (!alreadyOpen) state.trips++
 
-    let cooldown = kind === 'broken'
-      ? BROKEN_COOLDOWN_MS
-      : Math.min(BASE_COOLDOWN_MS * 2 ** (state.trips - 1), MAX_COOLDOWN_MS)
+    let cooldown =
+      kind === 'broken' ? BROKEN_COOLDOWN_MS : Math.min(BASE_COOLDOWN_MS * 2 ** (state.trips - 1), MAX_COOLDOWN_MS)
     if (kind === 'rate_limit' && retryAfterMs !== undefined) {
       cooldown = Math.min(retryAfterMs, MAX_RETRY_AFTER_MS)
     }

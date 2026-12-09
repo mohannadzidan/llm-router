@@ -67,3 +67,60 @@ A task is done when its checks pass as automated tests (against a fake provider,
 
 - [x] **T14. Config validation with a schema, `${ENV_VAR}` keys, single provider list and logger** (needs: T1)
 - [x] **T15. README update** (needs: T13)
+
+---
+
+# Tasks: dashboard
+
+A web page served by the router to track token usage and edit its configuration.
+The database (SQLite, through Drizzle) is the source of truth for configuration and usage.
+Same rule as above: a task is done when its checks pass and its box is ticked.
+
+## Phase 5: gateway support
+
+- [x] **D1. Lint and format** (needs: nothing)
+  - oxlint and oxfmt for the whole repo; the reformatting goes in its own commit.
+  - Check: `pnpm lint` and `pnpm format:check` pass.
+- [ ] **D2. Database** (needs: D1)
+  - Drizzle with `better-sqlite3`; schema and migrations for providers, keys, models, routers and usage.
+  - Keys are encrypted at rest with a key kept in a separate file, readable only by its owner.
+  - The first 12 characters of a key (never more than half of it) are kept readable, to tell keys apart.
+  - Check: migrations run on an empty database at startup; no key appears in the database file as plain text.
+- [ ] **D3. Move configuration into the database** (needs: D2)
+  - On first start, existing `providers.yaml` and `routers.yaml` are imported once; after that they are ignored.
+  - `${NAME}` references stay references.
+  - Check: an imported setup routes the same way as before.
+- [ ] **D4. Record usage** (needs: D2)
+  - One row per attempt: time, session, requested model, provider and model used, input, output,
+    cache read and cache write tokens, status, duration. No prompts or responses.
+  - Session comes from Claude Code's `x-claude-code-session-id` header; other clients are grouped as "no session".
+  - Check: counts are right for passthrough, translated and OpenAI routes, streaming and not.
+  - Check: a fallback is counted against the model that answered; interrupted streams keep what was reported.
+  - Check: passthrough responses are still byte for byte unchanged.
+- [ ] **D5. Usage API** (needs: D4)
+  - Input, output and cached totals: overall, per model, per session, per model within a session, and over time.
+  - Check: the per-model and per-session figures add up to the overall totals.
+  - Check: requires the gateway key; filters by date range.
+- [ ] **D6. Configuration API and live reload** (needs: D3)
+  - Add, edit, reorder and remove providers, models, endpoints, keys and routers, without a restart.
+  - Models (upstream name, output limit, reasoning effort) and fallback chains are configurable.
+  - Check: keys are write-only: responses show only the stored first characters or the `${NAME}` reference.
+  - Check: an invalid change is rejected and nothing changes.
+  - Check: requests in progress finish; unchanged targets keep their breaker state.
+  - Check: the Claude subscription address cannot be changed.
+
+## Phase 6: dashboard
+
+- [ ] **D7. Scaffold** (needs: D1)
+  - `dashboard/` created with `npx shadcn@latest init --preset b7kBsEsHYJ --template vite --pointer` (Tailwind CSS v4).
+  - The router serves the built app; Vite proxies to the router in development.
+  - Check: it builds, lints and loads behind a gateway key prompt.
+- [ ] **D8. Usage views** (needs: D5, D7)
+  - Overview: totals and a chart over time across all models, plus a per-model breakdown.
+  - Sessions: a list with totals, and each session's per-model breakdown and requests.
+  - Check: figures match the API; empty and error states are shown.
+- [ ] **D9. Configuration views** (needs: D6, D7)
+  - Providers, keys and models; fallback chains with reordering.
+  - Check: a change made in the browser is used by the next request.
+- [ ] **D10. End-to-end** (needs: D8, D9)
+  - Manual check: a Claude Code session appears with its token counts per model.

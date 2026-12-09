@@ -10,12 +10,15 @@ const LOGIN = 'Bearer sk-ant-oat-login'
 const sse = (type: string, data: object = {}) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`
 const okStream: Behavior = { kind: 'sse', events: [sse('message_start'), sse('ping'), sse('message_stop')] }
 const okJson: Behavior = {
-  kind: 'json', body: { type: 'message' },
+  kind: 'json',
+  body: { type: 'message' },
   headers: { 'anthropic-ratelimit-unified-status': 'allowed', 'x-custom': '1' },
 }
 
 const fakes: FakeProvider[] = []
-afterEach(async () => { await Promise.all(fakes.splice(0).map(f => f.close())) })
+afterEach(async () => {
+  await Promise.all(fakes.splice(0).map((f) => f.close()))
+})
 
 async function start(...behaviors: Behavior[]) {
   const fake = await startFakeProvider((_r, i) => behaviors[Math.min(i, behaviors.length - 1)])
@@ -26,10 +29,16 @@ async function start(...behaviors: Behavior[]) {
 async function withFallbackPlatform(anthropic: Behavior[], platform: Behavior[] = [okJson]) {
   const claude = await start(...anthropic)
   const other = await start(...platform)
-  const providers: ProviderEntry[] = [{
-    provider: 'anthropic-compatible', name: 'openrouter', api_key: 'or-key', base_url: `${other.url}/api`,
-    models: [MODEL], model_map: { [MODEL]: 'anthropic/claude-sonnet-5.5' },
-  }]
+  const providers: ProviderEntry[] = [
+    {
+      provider: 'anthropic-compatible',
+      name: 'openrouter',
+      api_key: 'or-key',
+      base_url: `${other.url}/api`,
+      models: [MODEL],
+      model_map: { [MODEL]: 'anthropic/claude-sonnet-5.5' },
+    },
+  ]
   const routers: RouterEntry[] = [{ name: MODEL, models: [`claude-subscription:${MODEL}`, `openrouter:${MODEL}`] }]
   const { app } = makeApp(providers, routers, { anthropicUrl: claude.url })
   return { app, claude, other }
@@ -79,7 +88,7 @@ describe('subscription passthrough', () => {
     expect(res.payload).toBe((okStream as { events: string[] }).events.join(''))
   })
 
-  it.each([[401], [429], [529]])('returns a %i error unchanged, every time', async status => {
+  it.each([[401], [429], [529]])('returns a %i error unchanged, every time', async (status) => {
     const { app, claude } = await setup(failure(status, { 'retry-after': '9' }))
     for (let i = 0; i < 4; i++) {
       const res = await send(app)
@@ -92,13 +101,18 @@ describe('subscription passthrough', () => {
 
   it('logs why a request was refused, without the provider message', async () => {
     const { app } = await setup({
-      kind: 'json', status: 429,
+      kind: 'json',
+      status: 429,
       headers: { 'retry-after': '9', 'anthropic-ratelimit-unified-status': 'rejected' },
       body: { type: 'error', error: { type: 'rate_limit_error', message: 'SECRET-PROMPT' } },
     })
     const warn = vi.spyOn(logger, 'warn')
     await send(app)
-    expect(warn.mock.calls[0][0]).toMatchObject({ errorType: 'rate_limit_error', limitStatus: 'rejected', retryAfterSecs: 9 })
+    expect(warn.mock.calls[0][0]).toMatchObject({
+      errorType: 'rate_limit_error',
+      limitStatus: 'rejected',
+      retryAfterSecs: 9,
+    })
     expect(JSON.stringify(warn.mock.calls)).not.toContain('SECRET-PROMPT')
     warn.mockRestore()
   })
@@ -117,7 +131,9 @@ describe('subscription passthrough', () => {
 
   it('needs both the gateway key and a login', async () => {
     const { app, claude } = await setup(okJson)
-    expect((await send(app, raw, '/v1/messages', { 'x-gateway-key': 'no', authorization: `Bearer ${KEY}` })).statusCode).toBe(401)
+    expect(
+      (await send(app, raw, '/v1/messages', { 'x-gateway-key': 'no', authorization: `Bearer ${KEY}` })).statusCode,
+    ).toBe(401)
     expect((await send(app, raw, '/v1/messages', { authorization: '' })).statusCode).toBe(401)
     expect(claude.seen).toHaveLength(0)
   })
@@ -133,7 +149,11 @@ describe('fallback to an Anthropic-compatible platform', () => {
   it.each([
     ['a 429', failure(429), raw],
     ['a streaming 529', failure(529), streaming],
-    ['an error as the first stream event', { kind: 'sse', events: [sse('error', { error: { type: 'overloaded_error' } })] } as Behavior, streaming],
+    [
+      'an error as the first stream event',
+      { kind: 'sse', events: [sse('error', { error: { type: 'overloaded_error' } })] } as Behavior,
+      streaming,
+    ],
   ])('takes over after %s', async (_name, first, payload) => {
     const { app, other } = await withFallbackPlatform([first], [payload === streaming ? okStream : okJson])
     const res = await send(app, payload)
@@ -169,7 +189,9 @@ describe('fallback to an Anthropic-compatible platform', () => {
 
   it('does not follow a redirect with the login', async () => {
     const elsewhere = await start(okJson)
-    const { app } = await withFallbackPlatform([{ kind: 'json', status: 307, body: {}, headers: { location: elsewhere.url } }])
+    const { app } = await withFallbackPlatform([
+      { kind: 'json', status: 307, body: {}, headers: { location: elsewhere.url } },
+    ])
     await send(app)
     expect(elsewhere.seen).toHaveLength(0)
   })

@@ -41,7 +41,10 @@ export async function withFallback<T>(
     const { failure } = result
     // Status and kind only: provider messages can quote the prompt or the key.
     const retryAfterSecs = failure.retryAfterMs === undefined ? undefined : failure.retryAfterMs / 1000
-    logger.warn({ ...where, status: failure.status, kind: failure.kind, retryAfterSecs, ...failure.detail }, 'Model failed')
+    logger.warn(
+      { ...where, status: failure.status, kind: failure.kind, retryAfterSecs, ...failure.detail },
+      'Model failed',
+    )
 
     if (failure.kind === 'client' || failure.kind === 'aborted') {
       health.release(model)
@@ -56,10 +59,10 @@ export async function withFallback<T>(
 
 /** What to tell the client when every breaker is open. */
 export function unavailable(targets: Model[], health: CircuitBreaker<Model>) {
-  const rateLimited = targets.every(m => health.lastKind(m) === 'rate_limit')
+  const rateLimited = targets.every((m) => health.lastKind(m) === 'rate_limit')
   return {
     status: rateLimited ? 429 : 503,
-    retryAfterSecs: Math.max(1, Math.ceil(Math.min(...targets.map(m => health.remainingMs(m))) / 1000)),
+    retryAfterSecs: Math.max(1, Math.ceil(Math.min(...targets.map((m) => health.remainingMs(m))) / 1000)),
     message: rateLimited
       ? 'All models are currently rate limited.'
       : 'All models are temporarily unavailable after repeated failures.',

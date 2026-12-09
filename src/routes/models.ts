@@ -6,7 +6,7 @@ export function registerModelsRoute(app: FastifyInstance, registry: ModelRegistr
     const names = registry.getRouterNames()
     return reply.send({
       object: 'list',
-      data: names.map(name => ({
+      data: names.map((name) => ({
         id: name,
         object: 'model',
         created: startupTime,

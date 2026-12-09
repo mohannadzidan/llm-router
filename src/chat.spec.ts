@@ -2,21 +2,33 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import logger from './logger'
 import { chat, KEY, makeApp, openaiAt, route } from './testing/app'
 import {
-  chatCompletion, chatStream, chatToolStream, failure, startFakeProvider,
-  type Behavior, type FakeProvider, type SeenRequest,
+  chatCompletion,
+  chatStream,
+  chatToolStream,
+  failure,
+  startFakeProvider,
+  type Behavior,
+  type FakeProvider,
+  type SeenRequest,
 } from './testing/fake-provider'
 
 let fake: FakeProvider
-afterEach(async () => { await fake?.close(); vi.restoreAllMocks() })
+afterEach(async () => {
+  await fake?.close()
+  vi.restoreAllMocks()
+})
 
 async function setup(handler: (req: SeenRequest, index: number) => Behavior) {
   fake = await startFakeProvider(handler)
   return makeApp(openaiAt(fake.url, 'key-one', 'key-two'), route)
 }
 
-const usedKeys = () => fake.seen.map(s => s.headers.authorization)
+const usedKeys = () => fake.seen.map((s) => s.headers.authorization)
 const events = (payload: string) =>
-  payload.split('\n\n').filter(l => l.startsWith('data: ') && l !== 'data: [DONE]').map(l => JSON.parse(l.slice(6)))
+  payload
+    .split('\n\n')
+    .filter((l) => l.startsWith('data: ') && l !== 'data: [DONE]')
+    .map((l) => JSON.parse(l.slice(6)))
 
 describe('chat completions', () => {
   it('answers a non-streaming request', async () => {
@@ -29,16 +41,23 @@ describe('chat completions', () => {
   it('streams text', async () => {
     const { app } = await setup(() => chatStream('hello'))
     const res = await chat(app, { stream: true })
-    expect(events(res.payload).map(e => e.choices[0].delta.content ?? '').join('')).toBe('hello')
+    expect(
+      events(res.payload)
+        .map((e) => e.choices[0].delta.content ?? '')
+        .join(''),
+    ).toBe('hello')
     expect(res.payload.endsWith('data: [DONE]\n\n')).toBe(true)
   })
 
   it('streams tool calls', async () => {
     const { app } = await setup(() => chatToolStream('read', '{"path":"a"}'))
-    const res = await chat(app, { stream: true, tools: [{ type: 'function', function: { name: 'read', parameters: { type: 'object' } } }] })
-    const calls = events(res.payload).flatMap(e => e.choices[0].delta.tool_calls ?? [])
+    const res = await chat(app, {
+      stream: true,
+      tools: [{ type: 'function', function: { name: 'read', parameters: { type: 'object' } } }],
+    })
+    const calls = events(res.payload).flatMap((e) => e.choices[0].delta.tool_calls ?? [])
     expect(calls[0].function.name).toBe('read')
-    expect(calls.map(c => c.function.arguments).join('')).toBe('{"path":"a"}')
+    expect(calls.map((c) => c.function.arguments).join('')).toBe('{"path":"a"}')
   })
 
   it('falls back to the second key on 429', async () => {
@@ -75,12 +94,14 @@ describe('chat completions', () => {
   it('converts array content in system and assistant messages', async () => {
     const { app } = await setup(() => chatCompletion('ok'))
     const text = (t: string) => [{ type: 'text', text: t }]
-    const res = await chat(app, { messages: [
-      { role: 'system', content: text('be brief') },
-      { role: 'user', content: 'a' },
-      { role: 'assistant', content: text('b') },
-      { role: 'user', content: 'c' },
-    ] })
+    const res = await chat(app, {
+      messages: [
+        { role: 'system', content: text('be brief') },
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: text('b') },
+        { role: 'user', content: 'c' },
+      ],
+    })
     expect(res.statusCode).toBe(200)
     const sent = JSON.stringify(fake.seen[0].body.messages)
     expect(sent).toContain('be brief')
@@ -89,19 +110,22 @@ describe('chat completions', () => {
 
   it('returns 400 for invalid tool arguments', async () => {
     const { app } = await setup(() => chatCompletion('ok'))
-    const res = await chat(app, { messages: [
-      { role: 'assistant', tool_calls: [{ id: 'x', type: 'function', function: { name: 'f', arguments: '{oops' } }] },
-    ] })
+    const res = await chat(app, {
+      messages: [
+        { role: 'assistant', tool_calls: [{ id: 'x', type: 'function', function: { name: 'f', arguments: '{oops' } }] },
+      ],
+    })
     expect(res.statusCode).toBe(400)
     expect(fake.seen).toHaveLength(0)
   })
 })
 
 describe('access control', () => {
-  it.each([[undefined], ['wrong']])('rejects gateway key %s', async key => {
+  it.each([[undefined], ['wrong']])('rejects gateway key %s', async (key) => {
     const { app } = await setup(() => chatCompletion('ok'))
     const res = await app.inject({
-      method: 'POST', url: '/v1/chat/completions',
+      method: 'POST',
+      url: '/v1/chat/completions',
       headers: key ? { 'x-gateway-key': key } : {},
       payload: { model: 'r', messages: [] },
     })
@@ -127,17 +151,25 @@ describe('logging', () => {
     const lines: string[] = []
     for (const level of ['info', 'warn', 'error', 'debug'] as const) {
       vi.spyOn(logger, level).mockImplementation(((...args: unknown[]) => {
-        lines.push(JSON.stringify(args, (_k, v) => (v instanceof Error ? { ...v, message: v.message, stack: v.stack } : v)))
+        lines.push(
+          JSON.stringify(args, (_k, v) => (v instanceof Error ? { ...v, message: v.message, stack: v.stack } : v)),
+        )
       }) as never)
     }
     for (const method of ['log', 'warn', 'error'] as const) {
-      vi.spyOn(console, method).mockImplementation((...args) => { lines.push(String(args.map(a => JSON.stringify(a)))) })
+      vi.spyOn(console, method).mockImplementation((...args) => {
+        lines.push(String(args.map((a) => JSON.stringify(a))))
+      })
     }
     return lines
   }
 
-  it.each([[false], [true]])('keeps prompts and keys out of logs (stream: %s)', async stream => {
-    const { app } = await setup(() => ({ kind: 'json', status: 500, body: { error: { message: 'echo SECRET-PROMPT key-one' } } }))
+  it.each([[false], [true]])('keeps prompts and keys out of logs (stream: %s)', async (stream) => {
+    const { app } = await setup(() => ({
+      kind: 'json',
+      status: 500,
+      body: { error: { message: 'echo SECRET-PROMPT key-one' } },
+    }))
     const lines = capture()
     await chat(app, { stream, messages: [{ role: 'user', content: 'SECRET-PROMPT' }] })
     expect(lines.length).toBeGreaterThan(0)

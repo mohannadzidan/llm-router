@@ -29,12 +29,27 @@ export interface PassthroughContext {
 }
 
 const NOT_FORWARDED = new Set([
-  'host', 'connection', 'keep-alive', 'content-length', 'transfer-encoding', 'accept-encoding',
-  'expect', 'upgrade', 'te', 'cookie', 'proxy-authorization', 'x-gateway-key',
+  'host',
+  'connection',
+  'keep-alive',
+  'content-length',
+  'transfer-encoding',
+  'accept-encoding',
+  'expect',
+  'upgrade',
+  'te',
+  'cookie',
+  'proxy-authorization',
+  'x-gateway-key',
 ])
 
 const NOT_RETURNED = new Set([
-  'connection', 'keep-alive', 'content-length', 'content-encoding', 'transfer-encoding', 'set-cookie',
+  'connection',
+  'keep-alive',
+  'content-length',
+  'content-encoding',
+  'transfer-encoding',
+  'set-cookie',
 ])
 
 const SSE_ERROR_STATUS: Record<string, number> = {
@@ -58,7 +73,9 @@ function outgoingHeaders(model: Model, incoming: IncomingHttpHeaders): Record<st
       if (incoming[name] !== undefined) headers[name] = String(incoming[name])
     }
     const betas = String(incoming['anthropic-beta'] ?? '')
-      .split(',').map(b => b.trim()).filter(b => b && !b.startsWith('oauth-'))
+      .split(',')
+      .map((b) => b.trim())
+      .filter((b) => b && !b.startsWith('oauth-'))
     if (betas.length > 0) headers['anthropic-beta'] = betas.join(',')
 
     const auth = model.auth ?? (model.provider === 'anthropic' ? 'x-api-key' : 'bearer')
@@ -88,7 +105,7 @@ function failureFor(model: Model, status: number, retryAfter?: string | null): F
 /** The first event other than a ping, once it has fully arrived. */
 function firstEvent(text: string): string | undefined {
   const complete = text.replace(/\r/g, '').split('\n\n').slice(0, -1)
-  return complete.find(event => !/^event: ?ping/m.test(event) && /^(event|data):/m.test(event))
+  return complete.find((event) => !/^event: ?ping/m.test(event) && /^(event|data):/m.test(event))
 }
 
 function eventErrorStatus(event: string): number | undefined {
@@ -106,9 +123,10 @@ export async function callPassthrough(
   const limit = deadline(context.signal, stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs)
   const base = model.provider === 'anthropic-compatible' ? model.baseUrl! : context.anthropicUrl
   // Untouched unless the name differs: Anthropic's prompt cache depends on identical bytes.
-  const body = model.upstreamModel === request.body.model
-    ? request.raw
-    : Buffer.from(JSON.stringify({ ...request.body, model: model.upstreamModel }))
+  const body =
+    model.upstreamModel === request.body.model
+      ? request.raw
+      : Buffer.from(JSON.stringify({ ...request.body, model: model.upstreamModel }))
 
   let streaming = false
   try {

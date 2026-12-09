@@ -21,7 +21,10 @@ const blocksOf = (content: string | Block[] | undefined): Block[] =>
   typeof content === 'string' ? [{ type: 'text', text: content }] : (content ?? [])
 
 const textOf = (content: string | Block[] | undefined) =>
-  blocksOf(content).filter(b => b.type === 'text').map(b => b.text).join('\n')
+  blocksOf(content)
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text)
+    .join('\n')
 
 /** Other providers use ids that Anthropic rejects, which would break a later switch back to Claude. */
 export const safeToolId = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -37,12 +40,15 @@ function userPart(block: Block) {
   if (block.type === 'image') return imagePart(block)
   if (block.type === 'text') return { type: 'text' as const, text: block.text as string }
   const text = block.type === 'document' && block.source?.type === 'text' ? block.source.data : undefined
-  return { type: 'text' as const, text: (text as string | undefined) ?? `[${block.type} omitted: not supported by this model]` }
+  return {
+    type: 'text' as const,
+    text: (text as string | undefined) ?? `[${block.type} omitted: not supported by this model]`,
+  }
 }
 
 function toolResultText(content: string | Block[] | undefined): string {
   return blocksOf(content)
-    .map(b => {
+    .map((b) => {
       if (b.type === 'text') return b.text
       if (b.type === 'tool_reference') return `Tool ${b.tool_name} is now available.`
       return ''
@@ -68,7 +74,12 @@ function convertMessages(request: AnthropicRequest): ModelMessage[] {
         if (block.type === 'text' && block.text) content.push({ type: 'text', text: block.text })
         if (block.type === 'tool_use') {
           toolNames.set(block.id, block.name)
-          content.push({ type: 'tool-call', toolCallId: safeToolId(block.id), toolName: block.name, input: block.input })
+          content.push({
+            type: 'tool-call',
+            toolCallId: safeToolId(block.id),
+            toolName: block.name,
+            input: block.input,
+          })
         }
       }
       if (content.length > 0) result.push({ role: 'assistant', content })
@@ -95,7 +106,11 @@ function convertMessages(request: AnthropicRequest): ModelMessage[] {
         output: { type: block.is_error ? 'error-text' : 'text', value: toolResultText(block.content) },
       })
       // Tool messages carry text only, so images follow in the user message.
-      rest.push(...blocksOf(block.content).filter(b => b.type === 'image').map(imagePart))
+      rest.push(
+        ...blocksOf(block.content)
+          .filter((b) => b.type === 'image')
+          .map(imagePart),
+      )
     }
     // Results must directly follow the calls they answer.
     if (toolResults.length > 0) result.push({ role: 'tool', content: toolResults })
@@ -107,16 +122,23 @@ function convertMessages(request: AnthropicRequest): ModelMessage[] {
 
 export function buildAnthropicOptions(request: AnthropicRequest): SdkOptions {
   // Server tools such as web search run inside Anthropic's API, so they are left out.
-  const custom = (request.tools ?? []).filter(t => t.input_schema)
-  const tools: ToolSet | undefined = custom.length === 0 ? undefined : Object.fromEntries(
-    custom.map(t => [t.name, { description: t.description, inputSchema: jsonSchema(t.input_schema) }]),
-  )
+  const custom = (request.tools ?? []).filter((t) => t.input_schema)
+  const tools: ToolSet | undefined =
+    custom.length === 0
+      ? undefined
+      : Object.fromEntries(
+          custom.map((t) => [t.name, { description: t.description, inputSchema: jsonSchema(t.input_schema) }]),
+        )
 
   const choice = request.tool_choice
-  const toolChoice = !choice || !tools ? undefined
-    : choice.type === 'any' ? 'required' as const
-    : choice.type === 'tool' ? { type: 'tool' as const, toolName: choice.name! }
-    : choice.type
+  const toolChoice =
+    !choice || !tools
+      ? undefined
+      : choice.type === 'any'
+        ? ('required' as const)
+        : choice.type === 'tool'
+          ? { type: 'tool' as const, toolName: choice.name! }
+          : choice.type
 
   return {
     messages: convertMessages(request),

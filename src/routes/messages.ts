@@ -1,6 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Model, ModelRegistry } from '../registry/model-registry'
-import { callPassthrough, type IncomingRequest, type PassthroughContext, type PassthroughValue } from '../adapter/passthrough'
+import {
+  callPassthrough,
+  type IncomingRequest,
+  type PassthroughContext,
+  type PassthroughValue,
+} from '../adapter/passthrough'
 import { buildAnthropicOptions, type AnthropicRequest } from '../adapter/anthropic-request'
 import { anthropicFormat, encodeEvent } from '../adapter/anthropic-response'
 import { callAdapter } from '../adapter/provider-adapter'
@@ -44,7 +49,14 @@ async function callTranslated(
   async function* events() {
     for await (const event of chunks) yield encodeEvent(event)
   }
-  return { ok: true, value: { status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }, body: events() } }
+  return {
+    ok: true,
+    value: {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+      body: events(),
+    },
+  }
 }
 
 const ERROR_TYPES: Record<number, string> = {
@@ -86,7 +98,7 @@ export function registerMessagesRoute(
       return apiError(reply, 400, 'invalid_request_error', `Unknown model: ${body.model}`)
     }
     if (!request.headers.authorization) {
-      targets = targets.filter(m => m.provider !== 'claude-subscription')
+      targets = targets.filter((m) => m.provider !== 'claude-subscription')
       if (targets.length === 0) {
         return apiError(reply, 401, 'authentication_error', 'No Claude login on the request')
       }
@@ -95,13 +107,14 @@ export function registerMessagesRoute(
     // Token counting is a side request: it neither trips breakers nor is blocked by them.
     const counting = request.url.startsWith('/v1/messages/count_tokens')
     if (counting) {
-      targets = targets.filter(m => PASSTHROUGH.has(m.provider))
+      targets = targets.filter((m) => PASSTHROUGH.has(m.provider))
       // Optional in the API: clients fall back to their own estimate.
-      if (targets.length === 0) return apiError(reply, 404, 'not_found_error', 'Token counting is not supported for this model')
+      if (targets.length === 0)
+        return apiError(reply, 404, 'not_found_error', 'Token counting is not supported for this model')
     }
 
     let options: SdkOptions | undefined
-    if (targets.some(m => !PASSTHROUGH.has(m.provider))) {
+    if (targets.some((m) => !PASSTHROUGH.has(m.provider))) {
       try {
         options = buildAnthropicOptions(body as unknown as AnthropicRequest)
       } catch (err) {
@@ -118,11 +131,11 @@ export function registerMessagesRoute(
     const result = await withFallback<PassthroughValue>(
       targets,
       health,
-      model => {
+      (model) => {
         const context: PassthroughContext = {
           ...settings,
           signal,
-          onStreamEnd: failure => {
+          onStreamEnd: (failure) => {
             if (!failure) health.success(model)
             else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
             else health.failure(model, failure.kind, failure.retryAfterMs)

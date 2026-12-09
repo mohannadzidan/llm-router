@@ -13,7 +13,10 @@ const fromEnv = (env: NodeJS.ProcessEnv) =>
     const found = name ? env[name] : undefined
     if (found) return found
     // Never quote the value itself: it may be most of a key.
-    context.addIssue({ code: 'custom', message: name ? `environment variable ${name} is not set` : 'write ${NAME} alone, with nothing around it' })
+    context.addIssue({
+      code: 'custom',
+      message: name ? `environment variable ${name} is not set` : 'write ${NAME} alone, with nothing around it',
+    })
     return z.NEVER
   })
 
@@ -22,7 +25,7 @@ export const providerSchema = (env: NodeJS.ProcessEnv) =>
     .strictObject({
       provider: z.enum(PROVIDERS, `must be one of: ${PROVIDERS.join(', ')}`),
       name: text
-        .refine(name => !name.includes(':') && name !== SUBSCRIPTION, `must not contain ":" or be "${SUBSCRIPTION}"`)
+        .refine((name) => !name.includes(':') && name !== SUBSCRIPTION, `must not contain ":" or be "${SUBSCRIPTION}"`)
         .optional(),
       api_key: fromEnv(env),
       models: z.array(text, 'must be a list').min(1, 'must not be empty'),
@@ -46,5 +49,7 @@ export const providerSchema = (env: NodeJS.ProcessEnv) =>
 
 export const routerSchema = z.strictObject({
   name: text,
-  models: z.array(z.string('must be "provider:model"').regex(/^[^:]+:.+$/, 'must be "provider:model"'), 'must be a list').min(1, 'must not be empty'),
+  models: z
+    .array(z.string('must be "provider:model"').regex(/^[^:]+:.+$/, 'must be "provider:model"'), 'must be a list')
+    .min(1, 'must not be empty'),
 })

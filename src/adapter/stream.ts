@@ -8,7 +8,10 @@ export function chunkConverter(routerName: string) {
   const toolIndexes = new Map<string, number>()
 
   const chunk = (delta: object, finish_reason: string | null = null) => ({
-    id, object: 'chat.completion.chunk', created, model: routerName,
+    id,
+    object: 'chat.completion.chunk',
+    created,
+    model: routerName,
     choices: [{ index: 0, delta, finish_reason }],
   })
 
@@ -19,7 +22,9 @@ export function chunkConverter(routerName: string) {
       case 'tool-input-start': {
         const index = toolIndexes.size
         toolIndexes.set(part.id, index)
-        return chunk({ tool_calls: [{ index, id: part.id, type: 'function', function: { name: part.toolName, arguments: '' } }] })
+        return chunk({
+          tool_calls: [{ index, id: part.id, type: 'function', function: { name: part.toolName, arguments: '' } }],
+        })
       }
       case 'tool-input-delta':
         return chunk({ tool_calls: [{ index: toolIndexes.get(part.id) ?? 0, function: { arguments: part.delta } }] })
@@ -36,16 +41,16 @@ export function chunkConverter(routerName: string) {
 
 export function openAiFormat(routerName: string): Format {
   return {
-    response: result => toCompletion(routerName, result),
+    response: (result) => toCompletion(routerName, result),
     stream() {
       const convert = chunkConverter(routerName)
       return {
         start: () => [],
-        part: part => {
+        part: (part) => {
           const chunk = convert(part)
           return chunk ? [chunk] : []
         },
-        error: failure => [{ error: { message: failure.message, type: 'router_error', code: failure.status } }],
+        error: (failure) => [{ error: { message: failure.message, type: 'router_error', code: failure.status } }],
       }
     },
   }

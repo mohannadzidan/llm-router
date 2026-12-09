@@ -22,8 +22,14 @@ const toolInput = (input: unknown) => (input && typeof input === 'object' ? inpu
 
 export function anthropicFormat(model: string): Format {
   const message = (content: object[], stop_reason: string | null, usage: object) => ({
-    id: messageId(), type: 'message', role: 'assistant', model,
-    content, stop_reason, stop_sequence: null, usage,
+    id: messageId(),
+    type: 'message',
+    role: 'assistant',
+    model,
+    content,
+    stop_reason,
+    stop_sequence: null,
+    usage,
   })
 
   return {
@@ -31,7 +37,12 @@ export function anthropicFormat(model: string): Format {
       const calls = result.toolCalls ?? []
       const content = [
         ...(result.text ? [{ type: 'text', text: result.text }] : []),
-        ...calls.map((c: any) => ({ type: 'tool_use', id: safeToolId(c.toolCallId), name: c.toolName, input: toolInput(c.input) })),
+        ...calls.map((c: any) => ({
+          type: 'tool_use',
+          id: safeToolId(c.toolCallId),
+          name: c.toolName,
+          input: toolInput(c.input),
+        })),
       ]
       return message(content, stopReason(result.finishReason, calls.length > 0), usageOf(result.usage))
     },
@@ -66,8 +77,16 @@ export function anthropicFormat(model: string): Format {
               const events: object[] = closeText()
               usedTools = true
               events.push(
-                { type: 'content_block_start', index, content_block: { type: 'tool_use', id: safeToolId(part.toolCallId), name: part.toolName, input: {} } },
-                { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(toolInput(part.input)) } },
+                {
+                  type: 'content_block_start',
+                  index,
+                  content_block: { type: 'tool_use', id: safeToolId(part.toolCallId), name: part.toolName, input: {} },
+                },
+                {
+                  type: 'content_block_delta',
+                  index,
+                  delta: { type: 'input_json_delta', partial_json: JSON.stringify(toolInput(part.input)) },
+                },
                 { type: 'content_block_stop', index: index++ },
               )
               return events
@@ -79,7 +98,11 @@ export function anthropicFormat(model: string): Format {
             case 'finish':
               return [
                 ...closeText(),
-                { type: 'message_delta', delta: { stop_reason: stopReason(part.finishReason, usedTools), stop_sequence: null }, usage: usageOf(part.totalUsage) },
+                {
+                  type: 'message_delta',
+                  delta: { stop_reason: stopReason(part.finishReason, usedTools), stop_sequence: null },
+                  usage: usageOf(part.totalUsage),
+                },
                 { type: 'message_stop' },
               ]
             default:
@@ -87,7 +110,7 @@ export function anthropicFormat(model: string): Format {
           }
         },
 
-        error: failure => [{ type: 'error', error: { type: 'api_error', message: failure.message } }],
+        error: (failure) => [{ type: 'error', error: { type: 'api_error', message: failure.message } }],
       }
     },
   }

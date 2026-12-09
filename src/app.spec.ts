@@ -4,20 +4,20 @@ import { ModelRegistry } from './registry/model-registry'
 import type { Config } from './config/types'
 
 const config: Config = {
-  providers: [
-    { provider: 'openai', api_key: 'sk-test', models: ['gpt-4o'] },
-  ],
-  routers: [
-    { name: 'fast', models: ['openai:gpt-4o'] },
-  ],
+  providers: [{ provider: 'openai', api_key: 'sk-test', models: ['gpt-4o'] }],
+  routers: [{ name: 'fast', models: ['openai:gpt-4o'] }],
 }
 
 const registry = new ModelRegistry(config)
 const app = buildApp(registry, { gatewayKey: 'k' })
 const headers = { 'x-gateway-key': 'k' }
 
-beforeAll(async () => { await app.ready() })
-afterAll(async () => { await app.close() })
+beforeAll(async () => {
+  await app.ready()
+})
+afterAll(async () => {
+  await app.close()
+})
 
 describe('GET /v1/models', () => {
   it('returns router list', async () => {

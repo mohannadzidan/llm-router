@@ -24,21 +24,25 @@ export function toCompletion(routerName: string, result: GenerateTextResult<Tool
     object: 'chat.completion' as const,
     created: Math.floor(Date.now() / 1000),
     model: routerName,
-    choices: [{
-      index: 0,
-      message: {
-        role: 'assistant' as const,
-        content: hasToolCalls ? null : (result.text || null),
-        ...(hasToolCalls ? {
-          tool_calls: toolCalls.map(tc => ({
-            id: tc.toolCallId,
-            type: 'function' as const,
-            function: { name: tc.toolName, arguments: JSON.stringify(tc.input) },
-          })),
-        } : {}),
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: 'assistant' as const,
+          content: hasToolCalls ? null : result.text || null,
+          ...(hasToolCalls
+            ? {
+                tool_calls: toolCalls.map((tc) => ({
+                  id: tc.toolCallId,
+                  type: 'function' as const,
+                  function: { name: tc.toolName, arguments: JSON.stringify(tc.input) },
+                })),
+              }
+            : {}),
+        },
+        finish_reason: mapFinishReason(result.finishReason),
       },
-      finish_reason: mapFinishReason(result.finishReason),
-    }],
+    ],
     usage: mapUsage(result.usage),
   }
 }
