@@ -1,91 +1,74 @@
 import type { ModelRegistry } from '../registry/model-registry'
-import { callAdapter } from '../adapter/provider-adapter'
+import { callAdapter, type AdapterValue } from '../adapter/provider-adapter'
+import { buildSdkOptions, type ChatRequest, type SdkOptions } from '../adapter/request'
+import type { Timeouts } from './deadline'
+import { unavailable, withFallback } from './fallback'
 import logger from '../logger'
-
-interface RouterResult {
-  type: 'non-streaming'
-  body: object
-}
-
-interface RouterStreamResult {
-  type: 'streaming'
-  chunks: AsyncGenerator<unknown>
-}
 
 interface RouterError {
   type: 'error'
   statusCode: number
   message: string
   errorType: string
+  retryAfterSecs?: number
 }
 
-export type RouteOutcome = RouterResult | RouterStreamResult | RouterError
+export type RouteOutcome =
+  | { type: 'non-streaming'; body: object }
+  | { type: 'streaming'; chunks: AsyncGenerator<unknown> }
+  | RouterError
+
+const error = (statusCode: number, message: string, errorType = 'router_error'): RouterError =>
+  ({ type: 'error', statusCode, message, errorType })
 
 export async function route(
   registry: ModelRegistry,
   routerName: string,
-  request: Record<string, unknown>,
+  request: ChatRequest,
+  context: { signal?: AbortSignal; timeouts: Timeouts },
 ): Promise<RouteOutcome> {
-  const allModels = registry.getModelsForRouter(routerName)
+  const all = registry.getModelsForRouter(routerName)
+  if (all.length === 0) return error(400, `Unknown model: ${routerName}`, 'invalid_request_error')
 
-  if (allModels.length === 0) {
-    return {
-      type: 'error',
-      statusCode: 400,
-      message: `Unknown model: ${routerName}`,
-      errorType: 'invalid_request_error',
-    }
+  // Passthrough targets only speak the Anthropic format.
+  const targets = all.filter(m => m.provider !== 'claude-subscription' && m.provider !== 'anthropic-compatible')
+  if (targets.length === 0) {
+    return error(400, `Router '${routerName}' can only be used through /v1/messages`, 'invalid_request_error')
   }
 
-  const available = allModels.filter(m => !registry.isThrottled(m))
-
-  if (available.length === 0) {
-    return {
-      type: 'error',
-      statusCode: 429,
-      message: `All models for router '${routerName}' are currently throttled.`,
-      errorType: 'router_error',
-    }
+  let options: SdkOptions
+  try {
+    options = buildSdkOptions(request)
+  } catch (err) {
+    return error(400, (err as Error).message, 'invalid_request_error')
   }
 
-  for (const model of available) {
-    const keyHint = model.apiKey.slice(-4)
-    logger.info({ provider: model.provider, model: model.model, keyHint }, 'Attempting model')
+  const { health } = registry
+  const stream = request.stream === true
 
-    const result = await callAdapter(model, routerName, request as never)
+  const result = await withFallback<AdapterValue>(targets, health, model =>
+    callAdapter(model, routerName, options, stream, {
+      ...context,
+      onStreamEnd: failure => {
+        if (!failure) health.success(model)
+        else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
+        else health.failure(model, failure.kind, failure.retryAfterMs)
+      },
+    }),
+  )
 
-    if (result.success) {
-      registry.recordSuccess(model)
-      logger.info({ provider: model.provider, model: model.model, keyHint }, 'Model succeeded')
-      if (result.stream) {
-        return { type: 'streaming', chunks: result.chunks }
-      }
-      return { type: 'non-streaming', body: result.body }
-    }
-
-    logger.warn(
-      { provider: model.provider, model: model.model, keyHint, status: result.statusCode, message: result.message },
-      'Model failed',
-    )
-
-    if (result.statusCode === 429) {
-      registry.recordFailure(model)
-      const backoff = model.throttledUntil ? Math.round((model.throttledUntil - Date.now()) / 1000) : 0
-      logger.warn(
-        { provider: model.provider, model: model.model, keyHint, backoffSecs: backoff },
-        'Model throttled',
-      )
-      continue
-    }
-
-    // Non-429 errors: skip without updating throttle state
-    continue
+  if (result.ok) {
+    logger.info({ provider: result.model.name, model: result.model.upstreamModel }, 'Model answered')
+    if (result.value.stream) return { type: 'streaming', chunks: result.value.chunks }
+    health.success(result.model)
+    return { type: 'non-streaming', body: result.value.body }
   }
 
-  return {
-    type: 'error',
-    statusCode: 429,
-    message: `All models for router '${routerName}' are currently throttled.`,
-    errorType: 'router_error',
+  if (!result.failure) {
+    const { status, message, retryAfterSecs } = unavailable(targets, health)
+    return { ...error(status, message), retryAfterSecs }
   }
+
+  const { kind, status, message } = result.failure
+  return error(status, message, kind === 'client' ? 'invalid_request_error' : 'router_error')
 }

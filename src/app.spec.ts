@@ -13,14 +13,15 @@ const config: Config = {
 }
 
 const registry = new ModelRegistry(config)
-const app = buildApp(registry)
+const app = buildApp(registry, { gatewayKey: 'k' })
+const headers = { 'x-gateway-key': 'k' }
 
 beforeAll(async () => { await app.ready() })
 afterAll(async () => { await app.close() })
 
 describe('GET /v1/models', () => {
   it('returns router list', async () => {
-    const res = await app.inject({ method: 'GET', url: '/v1/models' })
+    const res = await app.inject({ method: 'GET', url: '/v1/models', headers })
     expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.payload)
     expect(body.object).toBe('list')
@@ -35,6 +36,7 @@ describe('POST /v1/chat/completions', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/v1/chat/completions',
+      headers,
       payload: { model: 'nonexistent', messages: [{ role: 'user', content: 'hi' }] },
     })
     expect(res.statusCode).toBe(400)
@@ -45,6 +47,7 @@ describe('POST /v1/chat/completions', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/v1/chat/completions',
+      headers,
       payload: { model: 'fast' },
     })
     expect(res.statusCode).toBe(400)
@@ -53,18 +56,16 @@ describe('POST /v1/chat/completions', () => {
   it('returns 429 when all models throttled', async () => {
     const model = registry.getModelsForRouter('fast')[0]
     // Force throttle
-    model.failureCount = 5
-    model.throttledUntil = Date.now() + 600_000
+    registry.health.failure(model, 'rate_limit')
 
     const res = await app.inject({
       method: 'POST',
       url: '/v1/chat/completions',
+      headers,
       payload: { model: 'fast', messages: [{ role: 'user', content: 'hi' }] },
     })
     expect(res.statusCode).toBe(429)
 
-    // Reset
-    model.failureCount = 0
-    model.throttledUntil = null
+    registry.health.success(model)
   })
 })

@@ -1,0 +1,191 @@
+import type { IncomingHttpHeaders } from 'http'
+import type { Model } from '../registry/model-registry'
+import { deadline, type Timeouts } from '../router/deadline'
+import { classifyStatus, identifier, parseRetryAfter, type Failure } from '../router/failure'
+import type { Attempt } from '../router/fallback'
+
+export const ANTHROPIC_URL = 'https://api.anthropic.com'
+
+export interface IncomingRequest {
+  /** Path and query as the client sent them. */
+  url: string
+  headers: IncomingHttpHeaders
+  raw: Buffer
+  body: { model: string; stream?: boolean; [key: string]: unknown }
+}
+
+export interface PassthroughValue {
+  status: number
+  headers: Record<string, string>
+  body: Buffer | AsyncGenerator<Uint8Array>
+}
+
+export interface PassthroughContext {
+  anthropicUrl: string
+  signal?: AbortSignal
+  timeouts: Timeouts
+  /** Called once when a successful stream ends: with the failure if it broke off. */
+  onStreamEnd: (failure?: Failure) => void
+}
+
+const NOT_FORWARDED = new Set([
+  'host', 'connection', 'keep-alive', 'content-length', 'transfer-encoding', 'accept-encoding',
+  'expect', 'upgrade', 'te', 'cookie', 'proxy-authorization', 'x-gateway-key',
+])
+
+const NOT_RETURNED = new Set([
+  'connection', 'keep-alive', 'content-length', 'content-encoding', 'transfer-encoding', 'set-cookie',
+])
+
+const SSE_ERROR_STATUS: Record<string, number> = {
+  invalid_request_error: 400,
+  authentication_error: 401,
+  permission_error: 403,
+  rate_limit_error: 429,
+  overloaded_error: 529,
+}
+
+function outgoingHeaders(model: Model, incoming: IncomingHttpHeaders): Record<string, string> {
+  const headers: Record<string, string> = {}
+
+  if (model.provider === 'claude-subscription') {
+    for (const [name, value] of Object.entries(incoming)) {
+      if (value !== undefined && !NOT_FORWARDED.has(name)) headers[name] = String(value)
+    }
+  } else {
+    // Built from nothing: the caller's Claude login must never reach another platform.
+    for (const name of ['content-type', 'accept', 'anthropic-version']) {
+      if (incoming[name] !== undefined) headers[name] = String(incoming[name])
+    }
+    const betas = String(incoming['anthropic-beta'] ?? '')
+      .split(',').map(b => b.trim()).filter(b => b && !b.startsWith('oauth-'))
+    if (betas.length > 0) headers['anthropic-beta'] = betas.join(',')
+
+    const auth = model.auth ?? (model.provider === 'anthropic' ? 'x-api-key' : 'bearer')
+    if (auth === 'x-api-key') headers['x-api-key'] = model.apiKey
+    else headers.authorization = `Bearer ${model.apiKey}`
+  }
+
+  headers['accept-encoding'] = 'identity'
+  return headers
+}
+
+function errorTypeOf(body: Buffer): string | undefined {
+  try {
+    return identifier(JSON.parse(body.toString()).error.type)
+  } catch {
+    return undefined
+  }
+}
+
+function failureFor(model: Model, status: number, retryAfter?: string | null): Failure {
+  // A rejected login is the caller's to refresh, not a fault in the target.
+  const ownLogin = model.provider === 'claude-subscription' && (status === 401 || status === 403)
+  const kind = status < 400 ? 'broken' : ownLogin ? 'client' : classifyStatus(status)
+  return { kind, status, message: `Provider returned ${status}`, retryAfterMs: parseRetryAfter(retryAfter) }
+}
+
+/** The first event other than a ping, once it has fully arrived. */
+function firstEvent(text: string): string | undefined {
+  const complete = text.replace(/\r/g, '').split('\n\n').slice(0, -1)
+  return complete.find(event => !/^event: ?ping/m.test(event) && /^(event|data):/m.test(event))
+}
+
+function eventErrorStatus(event: string): number | undefined {
+  if (!/^event: ?error/m.test(event)) return undefined
+  const type = /"error"\s*:\s*\{[^}]*"type"\s*:\s*"([a-z_]+)"/.exec(event)?.[1]
+  return SSE_ERROR_STATUS[type ?? ''] ?? 500
+}
+
+export async function callPassthrough(
+  model: Model,
+  request: IncomingRequest,
+  context: PassthroughContext,
+): Promise<Attempt<PassthroughValue>> {
+  const stream = request.body.stream === true
+  const limit = deadline(context.signal, stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs)
+  const base = model.provider === 'anthropic-compatible' ? model.baseUrl! : context.anthropicUrl
+  // Untouched unless the name differs: Anthropic's prompt cache depends on identical bytes.
+  const body = model.upstreamModel === request.body.model
+    ? request.raw
+    : Buffer.from(JSON.stringify({ ...request.body, model: model.upstreamModel }))
+
+  let streaming = false
+  try {
+    const response = await fetch(base.replace(/\/+$/, '') + request.url, {
+      method: 'POST',
+      headers: outgoingHeaders(model, request.headers),
+      body: new Uint8Array(body),
+      redirect: 'manual',
+      signal: limit.signal,
+    })
+    const status = response.status
+    const headers = Object.fromEntries([...response.headers].filter(([name]) => !NOT_RETURNED.has(name)))
+
+    if (!response.ok || !stream || !response.body) {
+      const value = { status, headers, body: Buffer.from(await response.arrayBuffer()) }
+      if (response.ok) return { ok: true, value }
+      const failure = failureFor(model, status, response.headers.get('retry-after'))
+      failure.detail = {
+        errorType: errorTypeOf(value.body),
+        limitStatus: identifier(headers['anthropic-ratelimit-unified-status']),
+        limitClaim: identifier(headers['anthropic-ratelimit-unified-representative-claim']),
+      }
+      return { ok: false, failure, value }
+    }
+
+    // Hold the stream back until its first event shows it did not fail outright.
+    const reader = response.body.getReader()
+    const buffered: Uint8Array[] = []
+    let event: string | undefined
+    while (!event) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffered.push(value)
+      event = firstEvent(Buffer.concat(buffered).toString())
+    }
+    if (!event) {
+      return { ok: false, failure: { kind: 'transient', status: 502, message: 'Provider returned an empty stream' } }
+    }
+    const errorStatus = eventErrorStatus(event)
+    if (errorStatus !== undefined) {
+      await reader.cancel()
+      const value = { status, headers, body: Buffer.concat(buffered) }
+      return { ok: false, failure: failureFor(model, errorStatus), value }
+    }
+
+    async function* relay(): AsyncGenerator<Uint8Array> {
+      let failure: Failure | undefined
+      let finished = false
+      try {
+        yield* buffered
+        try {
+          while (true) {
+            limit.reset()
+            const { done, value } = await reader.read()
+            if (done) break
+            yield value
+          }
+        } catch {
+          failure = limit.failure() ?? { kind: 'transient', status: 502, message: 'Provider stream broke off' }
+          const error = { type: 'error', error: { type: 'api_error', message: failure.message } }
+          yield Buffer.from(`\n\nevent: error\ndata: ${JSON.stringify(error)}\n\n`)
+        }
+        finished = true
+      } finally {
+        limit.clear()
+        if (!finished) reader.cancel().catch(() => {})
+        context.onStreamEnd(finished ? failure : { kind: 'aborted', status: 499, message: 'Stream abandoned' })
+      }
+    }
+
+    streaming = true
+    return { ok: true, value: { status, headers, body: relay() } }
+  } catch {
+    const failure: Failure = limit.failure() ?? { kind: 'transient', status: 502, message: 'Could not reach provider' }
+    return { ok: false, failure }
+  } finally {
+    // A relayed stream keeps its deadline until it ends.
+    if (!streaming) limit.clear()
+  }
+}

@@ -1,30 +1,41 @@
-import type { Config } from '../config/types'
+import type { Config, ProviderName } from '../config/types'
+import { CircuitBreaker } from '../health/circuit-breaker'
 
 export interface Model {
-  provider: string
+  /** Prefix used by router references; the provider name unless overridden. */
+  name: string
+  provider: ProviderName | 'claude-subscription'
+  /** Name used in router references. */
   model: string
+  /** Name sent to the provider. */
+  upstreamModel: string
   apiKey: string
   baseUrl?: string
-  failureCount: number
-  throttledUntil: number | null
+  auth?: 'bearer' | 'x-api-key'
 }
 
 export class ModelRegistry {
   private readonly routerMap: Map<string, Model[]> = new Map()
+  private readonly subscriptionModels: Map<string, Model> = new Map()
 
-  constructor(config: Config) {
+  constructor(
+    config: Config,
+    readonly health: CircuitBreaker<Model> = new CircuitBreaker<Model>(),
+  ) {
     const modelInstances: Map<string, Model[]> = new Map()
 
     for (const entry of config.providers) {
+      const name = entry.name ?? entry.provider
       for (const modelId of entry.models) {
-        const key = `${entry.provider}:${modelId}`
+        const key = `${name}:${modelId}`
         const instance: Model = {
+          name,
           provider: entry.provider,
           model: modelId,
+          upstreamModel: entry.model_map?.[modelId] ?? modelId,
           apiKey: entry.api_key,
           baseUrl: entry.base_url,
-          failureCount: 0,
-          throttledUntil: null,
+          auth: entry.auth,
         }
         if (!modelInstances.has(key)) modelInstances.set(key, [])
         modelInstances.get(key)!.push(instance)
@@ -32,13 +43,23 @@ export class ModelRegistry {
     }
 
     for (const router of config.routers) {
-      const models: Model[] = []
-      for (const ref of router.models) {
-        const instances = modelInstances.get(ref) ?? []
-        models.push(...instances)
-      }
+      const models = router.models.flatMap(ref => {
+        const [prefix, ...rest] = ref.split(':')
+        if (prefix === 'claude-subscription') return [this.subscription(rest.join(':'))]
+        return modelInstances.get(ref) ?? []
+      })
       this.routerMap.set(router.name, models)
     }
+  }
+
+  /** The built-in target that uses the caller's own Claude login. */
+  subscription(model: string): Model {
+    let instance = this.subscriptionModels.get(model)
+    if (!instance) {
+      instance = { name: 'claude-subscription', provider: 'claude-subscription', model, upstreamModel: model, apiKey: '' }
+      this.subscriptionModels.set(model, instance)
+    }
+    return instance
   }
 
   getRouterNames(): string[] {
@@ -47,21 +68,5 @@ export class ModelRegistry {
 
   getModelsForRouter(routerName: string): Model[] {
     return this.routerMap.get(routerName) ?? []
-  }
-
-  recordSuccess(model: Model): void {
-    model.failureCount = 0
-    model.throttledUntil = null
-  }
-
-  recordFailure(model: Model): void {
-    model.failureCount++
-    const backoffSecs = Math.min(60 * Math.pow(2, model.failureCount - 1), 600)
-    model.throttledUntil = Date.now() + backoffSecs * 1000
-  }
-
-  isThrottled(model: Model): boolean {
-    if (model.throttledUntil === null) return false
-    return Date.now() < model.throttledUntil
   }
 }

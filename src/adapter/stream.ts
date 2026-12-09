@@ -1,0 +1,34 @@
+import { genId, mapFinishReason, mapUsage } from './response'
+
+/** Stateful converter from AI SDK stream parts to OpenAI chunks; null for parts with no equivalent. */
+export function chunkConverter(routerName: string) {
+  const id = genId()
+  const created = Math.floor(Date.now() / 1000)
+  const toolIndexes = new Map<string, number>()
+
+  const chunk = (delta: object, finish_reason: string | null = null) => ({
+    id, object: 'chat.completion.chunk', created, model: routerName,
+    choices: [{ index: 0, delta, finish_reason }],
+  })
+
+  return (part: Record<string, any>): object | null => {
+    switch (part.type) {
+      case 'text-delta':
+        return chunk({ content: part.text })
+      case 'tool-input-start': {
+        const index = toolIndexes.size
+        toolIndexes.set(part.id, index)
+        return chunk({ tool_calls: [{ index, id: part.id, type: 'function', function: { name: part.toolName, arguments: '' } }] })
+      }
+      case 'tool-input-delta':
+        return chunk({ tool_calls: [{ index: toolIndexes.get(part.id) ?? 0, function: { arguments: part.delta } }] })
+      case 'finish':
+        return {
+          ...chunk({}, mapFinishReason(part.finishReason)),
+          ...(part.totalUsage ? { usage: mapUsage(part.totalUsage) } : {}),
+        }
+      default:
+        return null
+    }
+  }
+}

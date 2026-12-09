@@ -1,17 +1,18 @@
 import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
-import type { Config, ProviderEntry, RouterEntry } from './types'
+import { PROVIDERS, type Config, type ProviderEntry, type RouterEntry } from './types'
 
-const VALID_PROVIDERS = new Set(['openai', 'anthropic', 'groq', 'together', 'google'])
+const VALID_PROVIDERS = new Set<string>(PROVIDERS)
+const BASE_URL_PROVIDERS = new Set(['openai', 'anthropic-compatible'])
+const SUBSCRIPTION = 'claude-subscription'
 
+/** A missing or empty file is an empty list: the Claude subscription needs neither. */
 function loadYaml(filePath: string, label: string): unknown[] {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`${label} not found at ${filePath}`)
-  }
-  const content = yaml.load(fs.readFileSync(filePath, 'utf8'))
-  if (!Array.isArray(content) || content.length === 0) {
-    throw new Error(`${label} must be a non-empty YAML list`)
+  if (!fs.existsSync(filePath)) return []
+  const content = yaml.load(fs.readFileSync(filePath, 'utf8')) ?? []
+  if (!Array.isArray(content)) {
+    throw new Error(`${label} must be a YAML list`)
   }
   return content
 }
@@ -41,7 +42,7 @@ export function loadConfig(rootDir: string = process.cwd()): Config {
 
   const providers: ProviderEntry[] = []
   for (let i = 0; i < rawProviders.length; i++) {
-    const entry = rawProviders[i] as Record<string, unknown>
+    const entry = (rawProviders[i] ?? {}) as Record<string, unknown>
     const prefix = `providers.yaml[${i}]`
 
     if (!VALID_PROVIDERS.has(entry.provider as string)) {
@@ -53,8 +54,17 @@ export function loadConfig(rootDir: string = process.cwd()): Config {
     if (!Array.isArray(entry.models) || entry.models.length === 0) {
       errors.push(`${prefix}: models must be a non-empty list`)
     }
-    if (entry.base_url !== undefined && entry.provider !== 'openai') {
-      errors.push(`${prefix}: base_url is only valid for openai provider`)
+    if (entry.base_url !== undefined && !BASE_URL_PROVIDERS.has(entry.provider as string)) {
+      errors.push(`${prefix}: base_url is only valid for openai and anthropic-compatible providers`)
+    }
+    if (entry.provider === 'anthropic-compatible' && typeof entry.base_url !== 'string') {
+      errors.push(`${prefix}: anthropic-compatible needs a base_url`)
+    }
+    if (entry.auth !== undefined && entry.auth !== 'bearer' && entry.auth !== 'x-api-key') {
+      errors.push(`${prefix}: auth must be "bearer" or "x-api-key"`)
+    }
+    if (entry.name !== undefined && (typeof entry.name !== 'string' || entry.name.includes(':') || entry.name === SUBSCRIPTION)) {
+      errors.push(`${prefix}: name must be text without ":" and not "${SUBSCRIPTION}"`)
     }
 
     if (errors.length === 0 || !errors.some(e => e.startsWith(prefix))) {
@@ -63,6 +73,9 @@ export function loadConfig(rootDir: string = process.cwd()): Config {
         api_key: entry.api_key as string,
         models: entry.models as string[],
         base_url: entry.base_url as string | undefined,
+        name: entry.name as string | undefined,
+        auth: entry.auth as ProviderEntry['auth'],
+        model_map: entry.model_map as ProviderEntry['model_map'],
       })
     }
   }
@@ -71,7 +84,7 @@ export function loadConfig(rootDir: string = process.cwd()): Config {
   const routers: RouterEntry[] = []
 
   for (let i = 0; i < rawRouters.length; i++) {
-    const entry = rawRouters[i] as Record<string, unknown>
+    const entry = (rawRouters[i] ?? {}) as Record<string, unknown>
     const prefix = `routers.yaml[${i}]`
 
     if (typeof entry.name !== 'string' || !entry.name) {
@@ -89,16 +102,16 @@ export function loadConfig(rootDir: string = process.cwd()): Config {
     }
 
     for (const ref of entry.models as string[]) {
-      const colonIdx = ref.indexOf(':')
+      const colonIdx = typeof ref === 'string' ? ref.indexOf(':') : -1
       if (colonIdx === -1) {
         errors.push(`${prefix}: invalid model reference "${ref}" (expected "provider:model")`)
         continue
       }
       const refProvider = ref.slice(0, colonIdx)
       const refModel = ref.slice(colonIdx + 1)
-      const found = providers.some(
-        p => p.provider === refProvider && p.models.includes(refModel),
-      )
+      const found = refProvider === SUBSCRIPTION
+        ? refModel.startsWith('claude-')
+        : providers.some(p => (p.name ?? p.provider) === refProvider && p.models.includes(refModel))
       if (!found) {
         errors.push(
           `${prefix}: model reference "${ref}" not found in any providers.yaml entry`,

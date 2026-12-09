@@ -50,6 +50,64 @@ Point any OpenAI-compatible client at `http://localhost:3000` and use `smart` as
 
 ---
 
+## Claude Code
+
+The router also serves Anthropic's `POST /v1/messages`, so Claude Code can use it with your Claude subscription. No Anthropic API key and no config files are needed: any `claude-*` model without a router of its own is forwarded unchanged to `api.anthropic.com` with the login Claude Code sends.
+
+```sh
+# the router
+GATEWAY_KEY=<long random string> pnpm dev
+
+# Claude Code
+ANTHROPIC_BASE_URL=http://127.0.0.1:3000 \
+ANTHROPIC_CUSTOM_HEADERS="x-gateway-key: <the same string>" \
+claude
+```
+
+Do not set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`: either replaces your subscription login.
+
+To fall back to the same model on another platform, define a router named after the model:
+
+```yaml
+# providers.yaml
+- provider: anthropic-compatible
+  name: openrouter
+  api_key: sk-or-...
+  base_url: https://openrouter.ai/api
+  models: [claude-sonnet-5-5]
+  model_map:
+    claude-sonnet-5-5: anthropic/claude-sonnet-5.5   # check the platform's own model ID
+
+# routers.yaml
+- name: claude-sonnet-5-5
+  models:
+    - claude-subscription:claude-sonnet-5-5
+    - openrouter:claude-sonnet-5-5
+```
+
+Fallback requests are billed to that platform. Your Claude login is only ever sent to `api.anthropic.com`.
+
+`/v1/messages` supports Anthropic-format targets only (`claude-subscription`, `anthropic`, `anthropic-compatible`). Translation to other providers is not built yet.
+
+---
+
+## Fallback and Circuit Breaker
+
+Each provider, model and key combination has its own breaker.
+
+| Failure | Action |
+|---|---|
+| 429 | Open at once, for `retry-after` if given |
+| 5xx, 529, timeout, network error | Open after 3 in a row |
+| 401, 402, 403, 404 | Open for one hour |
+| Any other 4xx | Returned to the client, no fallback |
+
+An open breaker waits 30 seconds, doubling up to 10 minutes, then lets one trial request through. Fallback happens only before any output has reached the client.
+
+On `/v1/messages`, a request with a single target is always sent and the provider's own response is returned. A 401 or 403 from the subscription is returned to Claude Code, which refreshes its login.
+
+---
+
 ## Real Use Cases
 
 **Multiple keys, one endpoint.** You have two Alibaba keys and three Groq keys spread across different accounts. Define them all in `providers.yaml`. Create a router that cycles through them in priority order. The one that's available answers. You stop thinking about which key to use.
@@ -69,10 +127,13 @@ Point any OpenAI-compatible client at `http://localhost:3000` and use `smart` as
 
 | Field | Required | Description |
 |---|---|---|
-| `provider` | Yes | One of: `openai`, `anthropic`, `groq`, `together`, `google` |
+| `provider` | Yes | One of: `openai`, `anthropic`, `groq`, `together`, `google`, `anthropic-compatible` |
 | `api_key` | Yes | Literal API key value |
 | `models` | Yes | List of model identifiers available under this key |
-| `base_url` | No | `openai` only. Overrides the endpoint — use for Ollama, LM Studio, vLLM |
+| `base_url` | No | `openai`: overrides the endpoint — use for Ollama, LM Studio, vLLM. Required for `anthropic-compatible` |
+| `name` | No | Prefix for router references, instead of the provider type |
+| `auth` | No | `anthropic-compatible` only: `bearer` (default) or `x-api-key` |
+| `model_map` | No | Router model name to the provider's own model ID |
 
 > **This file contains secrets. Add it to `.gitignore` immediately. It is never committed to version control.**
 
@@ -89,7 +150,11 @@ When a `provider:model` reference matches multiple `providers.yaml` entries (sam
 
 | Variable | Default | Description |
 |---|---|---|
+| `GATEWAY_KEY` | none, required | Password clients must send |
+| `HOST` | `127.0.0.1` | Address to listen on |
 | `PORT` | `3000` | Port to listen on |
+| `FIRST_OUTPUT_TIMEOUT_MS` | `60000` | Streaming: longest wait for first output and between chunks |
+| `REQUEST_TIMEOUT_MS` | `600000` | Non-streaming: longest wait for the response |
 | `LOG_LEVEL` | `info` | `trace` / `debug` / `info` / `warn` / `error` |
 | `LOG_FORMAT` | `pretty` | `pretty` for human-readable output, `json` for structured lines |
 
@@ -113,7 +178,7 @@ Returns the list of named routers as an OpenAI-compatible model list.
 
 ### `POST /v1/chat/completions`
 
-Standard OpenAI chat completions. The `model` field must be the name of a defined router. All other fields are forwarded to the underlying provider.
+Standard OpenAI chat completions. The `model` field must be the name of a defined router. `temperature`, `max_tokens`, `top_p`, `stop`, `tools`, `tool_choice`, `frequency_penalty`, `presence_penalty` and `seed` are forwarded. Other fields are dropped with a warning.
 
 Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI-compatible SSE in real time. Tool calling is proxied transparently.
 
@@ -122,7 +187,8 @@ Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI
 | Condition | Status | Body |
 |---|---|---|
 | Unknown router name | 400 | `{"error": {"message": "Unknown model: <n>", "type": "invalid_request_error"}}` |
-| All models throttled | 429 | `{"error": {"message": "All models for router '<n>' are currently throttled.", "type": "router_error"}}` |
+| Every model failed | The last failure's status | `{"error": {"message": "...", "type": "router_error"}}` |
+| Every breaker open | 429 or 503, with `retry-after` | `{"error": {"message": "...", "type": "router_error"}}` |
 | Mid-stream failure | SSE | `data: {"error": {...}}` then `data: [DONE]` |
 
 ---
@@ -142,9 +208,9 @@ Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI
 
 ## Security Notes
 
-`llm-router` is intended for local use. It binds to a configurable port and is not hardened for public internet exposure.
+`llm-router` is intended for local use. It listens on `127.0.0.1` by default and is not hardened for public internet exposure.
 
 - `providers.yaml` must be gitignored. It contains literal API key values.
 - API keys are never logged. Log entries that reference a key use only its last 4 characters.
-- All incoming `Authorization` headers are accepted and ignored. No router-level authentication is enforced.
+- Every request needs the gateway key, in `x-gateway-key`. The OpenAI routes also accept it as a bearer token, so OpenAI clients can use it as their API key.
 
