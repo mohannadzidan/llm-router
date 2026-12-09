@@ -10,7 +10,7 @@ export interface SeenRequest {
 
 export type Behavior =
   | { kind: 'json'; status?: number; body: unknown; headers?: Record<string, string> }
-  | { kind: 'sse'; events: string[]; cut?: boolean; headers?: Record<string, string> }
+  | { kind: 'sse'; events: string[]; cut?: boolean; delayMs?: number; headers?: Record<string, string> }
   | { kind: 'hang' }
 
 export interface FakeProvider {
@@ -44,6 +44,16 @@ export async function startFakeProvider(
         return
       }
       res.writeHead(200, { 'content-type': 'text/event-stream', ...behavior.headers })
+      if (behavior.delayMs) {
+        const pending = [...behavior.events]
+        const timer = setInterval(() => {
+          if (pending.length > 0) return res.write(pending.shift())
+          clearInterval(timer)
+          res.end()
+        }, behavior.delayMs)
+        res.on('close', () => clearInterval(timer))
+        return
+      }
       if (!behavior.cut) {
         res.end(behavior.events.join(''))
         return
@@ -87,6 +97,12 @@ export function chatStream(text: string, options: { cut?: boolean } = {}): Behav
   const events = [chunk({ role: 'assistant', content: text })]
   if (!options.cut) events.push(chunk({}, 'stop'), 'data: [DONE]\n\n')
   return { kind: 'sse', events, cut: options.cut }
+}
+
+/** A model that reasons for a while, in chunks the SDK does not understand, before answering. */
+export function slowReasoningStream(text: string, delayMs: number, steps: number): Behavior {
+  const reasoning = Array.from({ length: steps }, () => chunk({ reasoning_content: 'hmm' }))
+  return { kind: 'sse', delayMs, events: [...reasoning, chunk({ content: text }), chunk({}, 'stop'), 'data: [DONE]\n\n'] }
 }
 
 export function chatToolStream(name: string, args: string): Behavior {

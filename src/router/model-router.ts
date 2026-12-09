@@ -2,6 +2,7 @@ import type { ModelRegistry } from '../registry/model-registry'
 import { callAdapter, type AdapterValue } from '../adapter/provider-adapter'
 import { buildSdkOptions, type ChatRequest, type SdkOptions } from '../adapter/request'
 import type { Timeouts } from './deadline'
+import { openAiFormat } from '../adapter/stream'
 import { unavailable, withFallback } from './fallback'
 import logger from '../logger'
 
@@ -47,14 +48,14 @@ export async function route(
   const stream = request.stream === true
 
   const result = await withFallback<AdapterValue>(targets, health, model =>
-    callAdapter(model, routerName, options, stream, {
+    callAdapter(model, options, stream, {
       ...context,
       onStreamEnd: failure => {
         if (!failure) health.success(model)
         else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
         else health.failure(model, failure.kind, failure.retryAfterMs)
       },
-    }),
+    }, openAiFormat(routerName)),
   )
 
   if (result.ok) {

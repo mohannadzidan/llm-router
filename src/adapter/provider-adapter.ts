@@ -9,8 +9,7 @@ import { deadline, type Timeouts } from '../router/deadline'
 import { classifyStatus, parseRetryAfter, type Failure } from '../router/failure'
 import type { Attempt } from '../router/fallback'
 import type { SdkOptions } from './request'
-import { toCompletion } from './response'
-import { chunkConverter } from './stream'
+import type { Format } from './format'
 
 export type AdapterValue =
   | { stream: false; body: object }
@@ -62,18 +61,25 @@ function toFailure(err: unknown): Failure {
 
 export async function callAdapter(
   model: Model,
-  routerName: string,
   options: SdkOptions,
   stream: boolean,
   context: CallContext,
+  format: Format,
 ): Promise<Attempt<AdapterValue>> {
+  const cap = model.maxOutputTokens
+  if (cap !== undefined) {
+    options = { ...options, maxOutputTokens: Math.min(options.maxOutputTokens ?? cap, cap) }
+  }
+  const providerOptions = model.reasoningEffort
+    ? { openai: { reasoningEffort: model.reasoningEffort } }
+    : undefined
   const sdkModel = createSdkModel(model)
   const limit = deadline(context.signal, stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs)
 
   if (!stream) {
     try {
-      const result = await generateText({ model: sdkModel, ...options, abortSignal: limit.signal })
-      return { ok: true, value: { stream: false, body: toCompletion(routerName, result as never) } }
+      const result = await generateText({ model: sdkModel, ...options, providerOptions, abortSignal: limit.signal })
+      return { ok: true, value: { stream: false, body: format.response(result) } }
     } catch (err) {
       return { ok: false, failure: limit.failure() ?? toFailure(err) }
     } finally {
@@ -84,7 +90,10 @@ export async function callAdapter(
   const parts = streamText({
     model: sdkModel,
     ...options,
+    providerOptions,
     abortSignal: limit.signal,
+    // Raw chunks show the provider is alive while it sends things the SDK skips, such as reasoning.
+    includeRawChunks: true,
     // The default handler prints the whole error, request body included.
     onError: () => {},
   }).fullStream[Symbol.asyncIterator]()
@@ -110,23 +119,24 @@ export async function callAdapter(
       limit.clear()
       return { ok: false, failure: failure ?? { kind: 'transient', status: 502, message: 'Provider returned an empty stream' } }
     }
+    limit.reset()
     if (OUTPUT_PARTS.has(part.type)) first = part
   }
 
   async function* chunks(): AsyncGenerator<unknown> {
-    const convert = chunkConverter(routerName)
+    const output = format.stream()
     let failure: Failure | undefined
     let finished = false
     try {
+      yield* output.start()
       let part: Record<string, any> | undefined = first
       while (part) {
-        const chunk = convert(part)
-        if (chunk) yield chunk
+        yield* output.part(part)
         limit.reset()
         ;({ part, failure } = await next())
       }
       finished = true
-      if (failure) yield { error: { message: failure.message, type: 'router_error', code: failure.status } }
+      if (failure) yield* output.error(failure)
     } finally {
       limit.clear()
       context.onStreamEnd(finished ? failure : { kind: 'aborted', status: 499, message: 'Stream abandoned' })

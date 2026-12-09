@@ -63,6 +63,12 @@ export function loadConfig(rootDir: string = process.cwd()): Config {
     if (entry.auth !== undefined && entry.auth !== 'bearer' && entry.auth !== 'x-api-key') {
       errors.push(`${prefix}: auth must be "bearer" or "x-api-key"`)
     }
+    if (entry.max_output_tokens !== undefined && !(Number.isInteger(entry.max_output_tokens) && (entry.max_output_tokens as number) > 0)) {
+      errors.push(`${prefix}: max_output_tokens must be a positive whole number`)
+    }
+    if (entry.reasoning_effort !== undefined && (entry.provider !== 'openai' || typeof entry.reasoning_effort !== 'string')) {
+      errors.push(`${prefix}: reasoning_effort is text, for the openai provider only`)
+    }
     if (entry.name !== undefined && (typeof entry.name !== 'string' || entry.name.includes(':') || entry.name === SUBSCRIPTION)) {
       errors.push(`${prefix}: name must be text without ":" and not "${SUBSCRIPTION}"`)
     }
@@ -76,6 +82,8 @@ export function loadConfig(rootDir: string = process.cwd()): Config {
         name: entry.name as string | undefined,
         auth: entry.auth as ProviderEntry['auth'],
         model_map: entry.model_map as ProviderEntry['model_map'],
+        max_output_tokens: entry.max_output_tokens as number | undefined,
+        reasoning_effort: entry.reasoning_effort as string | undefined,
       })
     }
   }

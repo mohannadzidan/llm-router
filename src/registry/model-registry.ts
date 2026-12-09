@@ -12,6 +12,8 @@ export interface Model {
   apiKey: string
   baseUrl?: string
   auth?: 'bearer' | 'x-api-key'
+  maxOutputTokens?: number
+  reasoningEffort?: string
 }
 
 export class ModelRegistry {
@@ -36,6 +38,8 @@ export class ModelRegistry {
           apiKey: entry.api_key,
           baseUrl: entry.base_url,
           auth: entry.auth,
+          maxOutputTokens: entry.max_output_tokens,
+          reasoningEffort: entry.reasoning_effort,
         }
         if (!modelInstances.has(key)) modelInstances.set(key, [])
         modelInstances.get(key)!.push(instance)

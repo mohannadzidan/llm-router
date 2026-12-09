@@ -1,4 +1,5 @@
-import { genId, mapFinishReason, mapUsage } from './response'
+import type { Format } from './format'
+import { genId, mapFinishReason, mapUsage, toCompletion } from './response'
 
 /** Stateful converter from AI SDK stream parts to OpenAI chunks; null for parts with no equivalent. */
 export function chunkConverter(routerName: string) {
@@ -30,5 +31,22 @@ export function chunkConverter(routerName: string) {
       default:
         return null
     }
+  }
+}
+
+export function openAiFormat(routerName: string): Format {
+  return {
+    response: result => toCompletion(routerName, result),
+    stream() {
+      const convert = chunkConverter(routerName)
+      return {
+        start: () => [],
+        part: part => {
+          const chunk = convert(part)
+          return chunk ? [chunk] : []
+        },
+        error: failure => [{ error: { message: failure.message, type: 'router_error', code: failure.status } }],
+      }
+    },
   }
 }

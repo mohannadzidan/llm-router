@@ -54,12 +54,12 @@ A task is done when its checks pass as automated tests (against a fake provider,
 
 ## Phase 4: other models from Claude Code
 
-- [ ] **T11. Translate non-streaming Anthropic requests** (needs: T9)
-  - Open question: which providers and API formats must work?
+- [x] **T11. Translate non-streaming Anthropic requests** (needs: T9)
+  - First provider to try for real: NVIDIA's hosted API (OpenAI format).
   - Check: system prompt, images, tool calls and tool results round-trip; Claude-only fields are dropped.
-- [ ] **T12. Translate streaming** (needs: T11)
+- [x] **T12. Translate streaming** (needs: T11)
   - Check: text and tool calls produce a valid Anthropic event sequence ending in `message_stop`.
-- [ ] **T13. Opt-in fallback from Claude to non-Claude models** (needs: T12)
+- [x] **T13. Opt-in fallback from Claude to non-Claude models** (needs: T12)
   - Check: off by default; when on, a 429 from Claude is answered by the fallback model.
   - Check: Claude thinking blocks are removed before sending to another model.
 

@@ -1,6 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Model, ModelRegistry } from '../registry/model-registry'
-import { callPassthrough, type IncomingRequest, type PassthroughValue } from '../adapter/passthrough'
+import { callPassthrough, type IncomingRequest, type PassthroughContext, type PassthroughValue } from '../adapter/passthrough'
+import { buildAnthropicOptions, type AnthropicRequest } from '../adapter/anthropic-request'
+import { anthropicFormat, encodeEvent } from '../adapter/anthropic-response'
+import { callAdapter } from '../adapter/provider-adapter'
+import type { SdkOptions } from '../adapter/request'
+import type { Attempt } from '../router/fallback'
 import type { Timeouts } from '../router/deadline'
 import { unavailable, withFallback } from '../router/fallback'
 import { disconnectSignal } from './disconnect'
@@ -14,8 +19,42 @@ const apiError = (reply: FastifyReply, status: number, type: string, message: st
 /** A configured router wins; any other Claude model goes to the caller's own subscription. */
 function targetsFor(registry: ModelRegistry, model: string): Model[] {
   const routed = registry.getModelsForRouter(model)
-  if (routed.length > 0) return routed.filter(m => PASSTHROUGH.has(m.provider))
+  if (routed.length > 0) return routed
   return model.startsWith('claude-') ? [registry.subscription(model)] : []
+}
+
+/** For providers with their own API format: translate the request, then the answer back. */
+async function callTranslated(
+  model: Model,
+  requested: string,
+  options: SdkOptions,
+  stream: boolean,
+  context: PassthroughContext,
+): Promise<Attempt<PassthroughValue>> {
+  const result = await callAdapter(model, options, stream, context, anthropicFormat(requested))
+  if (!result.ok) return { ok: false, failure: result.failure }
+
+  const { value } = result
+  if (!value.stream) {
+    const body = Buffer.from(JSON.stringify(value.body))
+    return { ok: true, value: { status: 200, headers: { 'content-type': 'application/json' }, body } }
+  }
+
+  const { chunks } = value
+  async function* events() {
+    for await (const event of chunks) yield encodeEvent(event)
+  }
+  return { ok: true, value: { status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }, body: events() } }
+}
+
+const ERROR_TYPES: Record<number, string> = {
+  400: 'invalid_request_error',
+  401: 'authentication_error',
+  403: 'permission_error',
+  404: 'not_found_error',
+  413: 'request_too_large',
+  429: 'rate_limit_error',
+  529: 'overloaded_error',
 }
 
 async function sendUpstream(reply: FastifyReply, { status, headers, body }: PassthroughValue) {
@@ -34,7 +73,7 @@ async function sendUpstream(reply: FastifyReply, { status, headers, body }: Pass
 export function registerMessagesRoute(
   app: FastifyInstance,
   registry: ModelRegistry,
-  options: { timeouts: Timeouts; anthropicUrl: string },
+  settings: { timeouts: Timeouts; anthropicUrl: string },
 ) {
   const handle = async (request: FastifyRequest, reply: FastifyReply) => {
     const body = request.body as IncomingRequest['body'] | undefined
@@ -44,7 +83,7 @@ export function registerMessagesRoute(
 
     let targets = targetsFor(registry, body.model)
     if (targets.length === 0) {
-      return apiError(reply, 400, 'invalid_request_error', `No Anthropic-format target for model: ${body.model}`)
+      return apiError(reply, 400, 'invalid_request_error', `Unknown model: ${body.model}`)
     }
     if (!request.headers.authorization) {
       targets = targets.filter(m => m.provider !== 'claude-subscription')
@@ -53,10 +92,25 @@ export function registerMessagesRoute(
       }
     }
 
-    const incoming: IncomingRequest = { url: request.url, headers: request.headers, raw: request.rawBody!, body }
-    const { health } = registry
     // Token counting is a side request: it neither trips breakers nor is blocked by them.
     const counting = request.url.startsWith('/v1/messages/count_tokens')
+    if (counting) {
+      targets = targets.filter(m => PASSTHROUGH.has(m.provider))
+      // Optional in the API: clients fall back to their own estimate.
+      if (targets.length === 0) return apiError(reply, 404, 'not_found_error', 'Token counting is not supported for this model')
+    }
+
+    let options: SdkOptions | undefined
+    if (targets.some(m => !PASSTHROUGH.has(m.provider))) {
+      try {
+        options = buildAnthropicOptions(body as unknown as AnthropicRequest)
+      } catch (err) {
+        return apiError(reply, 400, 'invalid_request_error', (err as Error).message)
+      }
+    }
+
+    const incoming: IncomingRequest = { url: request.url, headers: request.headers, raw: request.rawBody!, body }
+    const { health } = registry
     const signal = disconnectSignal(reply)
 
     logger.info({ routerName: body.model, stream: body.stream === true }, 'Request received')
@@ -64,15 +118,20 @@ export function registerMessagesRoute(
     const result = await withFallback<PassthroughValue>(
       targets,
       health,
-      model => callPassthrough(model, incoming, {
-        ...options,
-        signal,
-        onStreamEnd: failure => {
-          if (!failure) health.success(model)
-          else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
-          else health.failure(model, failure.kind, failure.retryAfterMs)
-        },
-      }),
+      model => {
+        const context: PassthroughContext = {
+          ...settings,
+          signal,
+          onStreamEnd: failure => {
+            if (!failure) health.success(model)
+            else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
+            else health.failure(model, failure.kind, failure.retryAfterMs)
+          },
+        }
+        return PASSTHROUGH.has(model.provider)
+          ? callPassthrough(model, incoming, context)
+          : callTranslated(model, body.model, options!, body.stream === true, context)
+      },
       // With nothing to fall back to, let the provider answer for itself.
       { ignoreBreaker: counting || targets.length === 1 },
     )
@@ -90,7 +149,8 @@ export function registerMessagesRoute(
       reply.header('retry-after', retryAfterSecs)
       return apiError(reply, status, status === 429 ? 'rate_limit_error' : 'overloaded_error', message)
     }
-    return apiError(reply, result.failure.status, 'api_error', result.failure.message)
+    const { status, message } = result.failure
+    return apiError(reply, status, ERROR_TYPES[status] ?? 'api_error', message)
   }
 
   app.post('/v1/messages', handle)

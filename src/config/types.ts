@@ -13,6 +13,10 @@ export interface ProviderEntry {
   auth?: 'bearer' | 'x-api-key'
   /** Router model name to the provider's own name for it. */
   model_map?: Record<string, string>
+  /** Translated providers only: lowers max_tokens for models that accept less than the client asks. */
+  max_output_tokens?: number
+  /** openai only: sent as reasoning_effort on every request. */
+  reasoning_effort?: string
 }
 
 export interface RouterEntry {

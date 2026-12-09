@@ -87,7 +87,29 @@ To fall back to the same model on another platform, define a router named after 
 
 Fallback requests are billed to that platform. Your Claude login is only ever sent to `api.anthropic.com`.
 
-`/v1/messages` supports Anthropic-format targets only (`claude-subscription`, `anthropic`, `anthropic-compatible`). Translation to other providers is not built yet.
+### Other models in Claude Code
+
+`openai`, `groq`, `together` and `google` targets are translated to and from Anthropic's format. For an OpenAI-compatible endpoint such as NVIDIA's:
+
+```yaml
+# providers.yaml
+- provider: openai
+  name: nvidia
+  api_key: nvapi-...
+  base_url: https://integrate.api.nvidia.com/v1
+  models: [<model id from the provider>]
+  max_output_tokens: 8192   # optional, for models that reject Claude Code's large max_tokens
+
+# routers.yaml
+- name: nvidia
+  models: ["nvidia:<model id from the provider>"]
+```
+
+Select it with `/model nvidia`, or start Claude Code with `ANTHROPIC_CUSTOM_MODEL_OPTION=nvidia` to list it in the menu.
+
+Listing such a target after `claude-subscription` in a router makes it a fallback for Claude. Nothing falls back to another model unless a router lists it.
+
+Translation drops what other models cannot use: thinking blocks, prompt-cache markers and server tools such as web search. Token counting is not available for these targets. Claude Code's docs do not support non-Claude models, so expect differences in tool use.
 
 ---
 
@@ -134,6 +156,8 @@ On `/v1/messages`, a request with a single target is always sent and the provide
 | `name` | No | Prefix for router references, instead of the provider type |
 | `auth` | No | `anthropic-compatible` only: `bearer` (default) or `x-api-key` |
 | `model_map` | No | Router model name to the provider's own model ID |
+| `max_output_tokens` | No | Translated providers only: upper limit for `max_tokens` |
+| `reasoning_effort` | No | `openai` only: sent with every request |
 
 > **This file contains secrets. Add it to `.gitignore` immediately. It is never committed to version control.**
 
@@ -153,7 +177,7 @@ When a `provider:model` reference matches multiple `providers.yaml` entries (sam
 | `GATEWAY_KEY` | none, required | Password clients must send |
 | `HOST` | `127.0.0.1` | Address to listen on |
 | `PORT` | `3000` | Port to listen on |
-| `FIRST_OUTPUT_TIMEOUT_MS` | `60000` | Streaming: longest wait for first output and between chunks |
+| `FIRST_OUTPUT_TIMEOUT_MS` | `60000` | Streaming: longest silence from the provider |
 | `REQUEST_TIMEOUT_MS` | `600000` | Non-streaming: longest wait for the response |
 | `LOG_LEVEL` | `info` | `trace` / `debug` / `info` / `warn` / `error` |
 | `LOG_FORMAT` | `pretty` | `pretty` for human-readable output, `json` for structured lines |
