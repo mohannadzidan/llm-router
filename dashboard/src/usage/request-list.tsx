@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Choice } from '@/components/choice'
+import { ModelName, ModelRef } from '@/components/model-name'
 import { Pager, PAGE_SIZE } from '@/components/pager'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -75,9 +76,11 @@ export function RequestList({ sessionId, now, refresh }: { sessionId: string; no
                 {data.requests.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell className="text-muted-foreground">{formatDateTime(r.createdAt)}</TableCell>
-                    <TableCell>{r.requestedModel}</TableCell>
                     <TableCell>
-                      {r.model} <span className="text-muted-foreground">· {r.provider}</span>
+                      <ModelRef reference={r.requestedModel} />
+                    </TableCell>
+                    <TableCell>
+                      <ModelName model={r.model} provider={r.provider} />
                     </TableCell>
                     <TableCell>
                       <Badge variant={r.status < 400 ? 'secondary' : 'destructive'}>

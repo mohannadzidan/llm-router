@@ -28,6 +28,8 @@ export const models = sqliteTable(
     upstreamName: text('upstream_name'),
     maxOutputTokens: integer('max_output_tokens'),
     reasoningEffort: text('reasoning_effort'),
+    /** Tokens the model can hold. Only told to clients; the router does not enforce it. */
+    contextWindow: integer('context_window'),
   },
   (table) => [uniqueIndex('models_provider_name').on(table.providerId, table.name)],
 )

@@ -20,7 +20,8 @@ const fromEnv = (env: NodeJS.ProcessEnv) =>
     return z.NEVER
   })
 
-export const providerSchema = (env: NodeJS.ProcessEnv) =>
+/** `minModels` is 0 for stored providers: the dashboard adds a provider first and its models after. */
+export const providerSchema = (env: NodeJS.ProcessEnv, minModels = 1) =>
   z
     .strictObject({
       provider: z.enum(PROVIDERS, `must be one of: ${PROVIDERS.join(', ')}`),
@@ -28,7 +29,7 @@ export const providerSchema = (env: NodeJS.ProcessEnv) =>
         .refine((name) => !name.includes(':') && name !== SUBSCRIPTION, `must not contain ":" or be "${SUBSCRIPTION}"`)
         .optional(),
       api_key: fromEnv(env),
-      models: z.array(text, 'must be a list').min(1, 'must not be empty'),
+      models: z.array(text, 'must be a list').min(minModels, 'must not be empty'),
       base_url: fromEnv(env).optional(),
       auth: z.enum(['bearer', 'x-api-key'], 'must be "bearer" or "x-api-key"').optional(),
       model_map: z.record(z.string(), text).optional(),

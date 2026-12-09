@@ -1,3 +1,4 @@
+import { providerName } from '@/components/model-name'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatExact } from '@/lib/format'
 import type { ModelTotals } from '@/lib/types'
@@ -24,7 +25,7 @@ export function ModelTable({ rows }: { rows: ModelTotals[] }) {
         {sorted.map((row) => (
           <TableRow key={`${row.provider}:${row.model}`}>
             <TableCell className="font-medium">{row.model}</TableCell>
-            <TableCell className="text-muted-foreground">{row.provider}</TableCell>
+            <TableCell className="text-muted-foreground">{providerName(row.provider)}</TableCell>
             <TableCell className="text-right tabular-nums">{formatExact(row.requests)}</TableCell>
             <TableCell className="text-right tabular-nums">{formatExact(row.failed)}</TableCell>
             {SERIES.map((s) => (

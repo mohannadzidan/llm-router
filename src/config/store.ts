@@ -6,7 +6,7 @@ import { keyPreview, type SecretBox } from '../db/secrets'
 import logger from '../logger'
 import { ConfigError, readConfigFiles, retireConfigFiles, validateConfig } from './loader'
 import { PROVIDERS, type Config, type ProviderEntry, type ProviderName } from './types'
-import type { DiscoveryTarget } from './discover'
+import { sameDestination, type DiscoveryTarget } from './discover'
 
 /** Environment variables the dashboard may point a provider at. */
 const KEY_VARIABLE = /^\$\{(?!GATEWAY_KEY\})[A-Za-z_]\w*_(KEY|TOKEN)(_\d+)?\}$/
@@ -31,6 +31,7 @@ export const documentSchema = z.strictObject({
           upstreamName: optionalText,
           maxOutputTokens: z.number().int().positive().nullish(),
           reasoningEffort: optionalText,
+          contextWindow: z.number().int().positive().nullish(),
         }),
       ),
     }),
@@ -68,6 +69,7 @@ interface Stored {
     upstreamName: string | null
     maxOutputTokens: number | null
     reasoningEffort: string | null
+    contextWindow: number | null
   }>
 }
 
@@ -150,6 +152,7 @@ export class ConfigStore {
         upstreamName: p.model_map?.[name] ?? null,
         maxOutputTokens: p.max_output_tokens ?? null,
         reasoningEffort: p.reasoning_effort ?? null,
+        contextWindow: null,
       })),
     }))
     const chains = (raw.routers as Array<{ name: string; models: string[] }>).map((r) => ({
@@ -181,6 +184,8 @@ export class ConfigStore {
       raw,
       this.chains().map((c) => ({ name: c.name, models: c.targets })),
       this.env,
+      [],
+      0,
     )
     config.providers.forEach((entry: ProviderEntry, i) => {
       entry.model_settings = Object.fromEntries(
@@ -214,6 +219,7 @@ export class ConfigStore {
           upstreamName: m.upstreamName,
           maxOutputTokens: m.maxOutputTokens,
           reasoningEffort: m.reasoningEffort,
+          contextWindow: m.contextWindow,
         })),
       })),
       routers: this.chains(),
@@ -232,9 +238,7 @@ export class ConfigStore {
       if (!KEY_VARIABLE.test(key)) fail('A reference must name a variable ending in _KEY or _TOKEN')
     } else if (key === undefined) {
       if (!existing) fail('Enter the key first')
-      if ((input.baseUrl ?? null) !== existing!.baseUrl || input.type !== existing!.type) {
-        fail('Enter the key again to fetch from a different type or base URL')
-      }
+      if (!sameDestination(existing!, input)) fail('Enter the key again to fetch from a different host')
       key = this.storedKey(existing!)
     }
     if (key && isReference(key)) key = this.env[key.slice(2, -1)]
@@ -263,10 +267,8 @@ export class ConfigStore {
           errors.push(`${label}: a reference must name a variable ending in _KEY or _TOKEN`)
         }
       } else if (existing) {
-        // Otherwise a changed address would receive a key its owner meant for another.
-        if ((p.baseUrl ?? null) !== existing.baseUrl || p.type !== existing.type) {
-          errors.push(`${label}: enter the key again to change the type or base URL`)
-        }
+        // Otherwise a different server would receive a key its owner meant for another.
+        if (!sameDestination(existing, p)) errors.push(`${label}: enter the key again to send it to a different host`)
         key = this.storedKey(existing)
       }
       if (key === undefined) errors.push(`${label}: a key is required`)
@@ -291,9 +293,21 @@ export class ConfigStore {
           upstreamName: m.upstreamName ?? null,
           maxOutputTokens: m.maxOutputTokens ?? null,
           reasoningEffort: m.reasoningEffort ?? null,
+          contextWindow: m.contextWindow ?? null,
         })),
       }
     })
+
+    // Chains name a provider by this, so two different services must not share it.
+    const addresses = new Map<string, string>()
+    for (const entry of entries) {
+      const reference = entry.name ?? entry.type
+      const address = `${entry.type} ${entry.baseUrl ?? ''}`
+      if ((addresses.get(reference) ?? address) !== address) {
+        errors.push(`Two different providers are called "${reference}". Give one of them another name.`)
+      }
+      addresses.set(reference, address)
+    }
 
     document.routers.forEach((r, i) => {
       if (r.targets.length === 0) errors.push(`routers[${i}]: add at least one model`)
@@ -304,6 +318,8 @@ export class ConfigStore {
       entries.map(toRaw),
       document.routers.map((r) => ({ name: r.name, models: r.targets })),
       this.env,
+      [],
+      0,
     )
 
     this.db.transaction(() => this.write(entries, document.routers))

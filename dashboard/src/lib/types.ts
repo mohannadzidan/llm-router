@@ -48,6 +48,7 @@ export interface ConfigModel {
   upstreamName: string | null
   maxOutputTokens: number | null
   reasoningEffort: string | null
+  contextWindow: number | null
 }
 
 export interface ConfigProvider {

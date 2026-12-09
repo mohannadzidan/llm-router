@@ -74,6 +74,10 @@ The router generates the gateway key on first start, in `data/gateway.key`. `lrc
 
 Adding models to `/model` needs Claude Code 2.1.242 or later.
 
+Each model is listed as `model · provider`, so the same model from two providers can be told apart. Fallback chains are listed under their own names.
+
+Claude Code assumes a 1M context window for a model it doesn't know. Set **Context window** on your models in the dashboard, and `lrclaude` passes the smallest one on as `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
+
 ---
 
 ## Dashboard

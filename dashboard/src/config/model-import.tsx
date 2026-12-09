@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { RiDownloadCloudLine, RiLoader4Line } from '@remixicon/react'
+import { Errors, type Outcome } from '@/components/form-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -16,7 +17,15 @@ import { handleAuthError } from '@/lib/use-api'
 
 type Fetched = { models?: string[]; error?: string }
 
-export function ModelImport({ provider, onImport }: { provider: ConfigProvider; onImport: (names: string[]) => void }) {
+export function ModelImport({
+  provider,
+  onImport,
+}: {
+  provider: ConfigProvider
+  onImport: (names: string[]) => Promise<Outcome>
+}) {
+  const [errors, setErrors] = useState<string[]>([])
+  const [saving, setSaving] = useState(false)
   const [open, setOpen] = useState(false)
   const [fetched, setFetched] = useState<Fetched>({})
   const [search, setSearch] = useState('')
@@ -29,6 +38,7 @@ export function ModelImport({ provider, onImport }: { provider: ConfigProvider; 
 
   async function load() {
     setOpen(true)
+    setErrors([])
     setFetched({})
     setSearch('')
     setChosen(new Set())
@@ -124,15 +134,19 @@ export function ModelImport({ provider, onImport }: { provider: ConfigProvider; 
             </div>
           )}
 
+          {errors.length > 0 && <Errors errors={errors} />}
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
             <Button
-              disabled={chosen.size === 0}
-              onClick={() => {
-                onImport([...chosen])
-                setOpen(false)
+              disabled={chosen.size === 0 || saving}
+              onClick={async () => {
+                setSaving(true)
+                const failed = await onImport([...chosen])
+                setSaving(false)
+                if (failed) setErrors(failed)
+                else setOpen(false)
               }}
             >
               Add {chosen.size || ''} {chosen.size === 1 ? 'model' : 'models'}

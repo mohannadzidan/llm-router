@@ -70,18 +70,18 @@ export function registerAdminRoutes(app: FastifyInstance, db: Db, store: ConfigS
   // What `lrclaude` adds to Claude Code's /model menu. Claude models are already there.
   app.get('/api/picker', async () => {
     const { providers, routers } = store.read()
-    const chains = routers
-      .filter((r) => !r.name.startsWith('claude-'))
-      .map((r) => ({ model: r.name, label: r.name, description: r.targets.join(' → ') }))
-    const chained = new Set(routers.flatMap((r) => r.targets))
-    const alone = providers.flatMap((p) =>
-      p.models
-        .map((m) => ({ model: `${p.name ?? p.type}:${m.name}`, label: m.name, description: p.name ?? p.type }))
-        .filter((option) => !chained.has(option.model)),
+    const models = providers.flatMap((p) =>
+      p.models.map((m) => ({ ...m, provider: p.name ?? p.type, ref: `${p.name ?? p.type}:${m.name}` })),
     )
+    const listed = routers.filter((r) => !r.name.startsWith('claude-'))
+    const chains = listed.map((r) => ({ model: r.name, label: r.name, description: `chain: ${r.targets.join(' → ')}` }))
+    // Every model, in a chain or not, so that one provider's copy can be picked over another's.
+    const alone = models.map((m) => ({ model: m.ref, label: `${m.name} · ${m.provider}`, description: m.provider }))
     // Several keys of one provider list the same model.
     const options = new Map([...chains, ...alone].map((option) => [option.model, option]))
-    return { options: [...options.values()] }
+    // Claude Code takes one window for all of these, so the smallest is the safe one.
+    const windows = models.flatMap((m) => (m.contextWindow ? [m.contextWindow] : []))
+    return { options: [...options.values()], contextWindow: windows.length > 0 ? Math.min(...windows) : null }
   })
 
   app.post('/api/providers/models', async (request, reply) => {

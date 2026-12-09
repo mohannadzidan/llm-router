@@ -144,6 +144,13 @@ export async function callPassthrough(
     const status = response.status
     const headers = Object.fromEntries([...response.headers].filter(([name]) => !NOT_RETURNED.has(name)))
 
+    // A mistyped base URL often reaches the provider's website, which says 200 to anything.
+    if (response.ok && response.headers.get('content-type')?.startsWith('text/html')) {
+      await response.body?.cancel()
+      const message = 'Provider sent a web page, not an answer. Check its base URL.'
+      return { ok: false, failure: { kind: 'transient', status: 502, message } }
+    }
+
     if (!response.ok || !stream || !response.body) {
       const value = { status, headers, body: Buffer.from(await response.arrayBuffer()) }
       if (response.ok) {

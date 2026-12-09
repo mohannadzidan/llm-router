@@ -19,6 +19,20 @@ const DEFAULT_URLS: Partial<Record<ProviderName, string>> = {
 
 const MAX_PAGES = 10
 
+type Destination = { type: string; baseUrl?: string | null }
+
+/**
+ * Whether a key saved for `saved` may go to `next`: only to the same host. A different
+ * path or API type there is fine; another host would be handed a key it was never given.
+ */
+export function sameDestination(saved: Destination, next: Destination): boolean {
+  const originOf = ({ type, baseUrl }: Destination) => {
+    const url = baseUrl ?? DEFAULT_URLS[type as ProviderName]
+    return url && URL.canParse(url) ? new URL(url).origin : url
+  }
+  return originOf(saved) === originOf(next)
+}
+
 function request({ type, baseUrl, auth, key }: DiscoveryTarget, page?: string) {
   const base = (baseUrl ?? DEFAULT_URLS[type] ?? '').replace(/\/+$/, '')
   // An Anthropic-compatible base URL stops before `/v1`; the others include it.

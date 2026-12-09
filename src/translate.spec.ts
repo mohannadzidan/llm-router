@@ -121,6 +121,15 @@ describe('translated /v1/messages', () => {
     expect(JSON.stringify(fake.seen[0].headers)).not.toContain('sk-ant')
   })
 
+  it('does not count a web page as an answer', async () => {
+    const page: Behavior = { kind: 'json', body: '<!doctype html>', headers: { 'content-type': 'text/html' } }
+    for (const stream of [true, false]) {
+      const { app } = await setup(page)
+      const res = await send(app, { stream })
+      expect(res.statusCode).toBe(502)
+    }
+  })
+
   it('lowers max_tokens to the provider limit', async () => {
     const { app, fake } = await setup(chatCompletion('ok'), { max_output_tokens: 50 })
     await send(app, { max_tokens: 32000 })

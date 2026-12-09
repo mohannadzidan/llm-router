@@ -1,18 +1,29 @@
 import { useState } from 'react'
-import { useBlocker } from '@tanstack/react-router'
 import { RiAddLine } from '@remixicon/react'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { toast } from 'sonner'
+import { FormDialog, type Outcome } from '@/components/form-dialog'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { toast } from 'sonner'
 import { PageHeader } from '@/layout/page-header'
 import { api, ApiError } from '@/lib/api'
-import { newChain, newProvider, targetOptions, toDocument, toDraft, type Draft } from '@/lib/draft'
-import type { ConfigResponse } from '@/lib/types'
+import {
+  addModels,
+  newChain,
+  newModel,
+  newProvider,
+  reconcileChains,
+  referenceOf,
+  targetOptions,
+  toDocument,
+} from '@/lib/draft'
+import type { Chain, ConfigModel, ConfigProvider, ConfigResponse } from '@/lib/types'
 import { handleAuthError, useApi } from '@/lib/use-api'
 import { Failed, Loading } from '@/usage/status'
 import { ChainCard } from './chain-card'
+import { ChainDialog } from './chain-dialog'
+import { ModelDialog } from './model-dialog'
 import { ProviderCard } from './provider-card'
+import { ProviderDialog } from './provider-dialog'
 
 export function ConfigPage() {
   const { data, error, reload } = useApi<ConfigResponse>('/api/config')
@@ -26,78 +37,165 @@ export function ConfigPage() {
   )
 }
 
-/** Stable keys for list items that have no id of their own yet. */
-let nextKey = 0
-const keyed = <T,>(items: T[]) => items.map((value) => ({ key: nextKey++, value }))
+/** The modal in front, if any. Positions count into the saved configuration. */
+type Open =
+  | { kind: 'provider'; provider?: number }
+  | { kind: 'model'; provider: number; model?: number }
+  | { kind: 'chain'; chain?: number }
+  | { kind: 'remove-provider'; provider: number }
+  | { kind: 'remove-model'; provider: number; model: number }
+  | { kind: 'remove-chain'; chain: number }
+
+/** Puts `item` at `index`, or at the end for a new one. */
+const put = <T,>(list: T[], index: number | undefined, item: T) =>
+  index === undefined ? [...list, item] : list.map((other, i) => (i === index ? item : other))
+const without = <T,>(list: T[], index: number) => list.filter((_, i) => i !== index)
+
+/** Which chains a removal would change, in words. */
+function effect(chains: Chain[], next: Chain[]) {
+  const changed = chains.filter((chain) => {
+    const kept = next.find((c) => c.name === chain.name)
+    return !kept || kept.targets.length !== chain.targets.length
+  })
+  if (changed.length === 0) return 'No fallback chain uses it.'
+  return changed
+    .map((c) =>
+      next.some((n) => n.name === c.name)
+        ? `It is also removed from the chain “${c.name}”.`
+        : `The chain “${c.name}” has no other model, so it is removed too.`,
+    )
+    .join(' ')
+}
 
 function Editor({ initial }: { initial: ConfigResponse }) {
-  const [saved, setSaved] = useState(initial)
-  const [providers, setProviders] = useState(() => keyed(toDraft(initial).providers))
-  const [chains, setChains] = useState(() => keyed(toDraft(initial).routers))
-  const [errors, setErrors] = useState<string[]>([])
-  const [saving, setSaving] = useState(false)
+  const [config, setConfig] = useState(initial)
+  const [open, setOpen] = useState<Open | null>(null)
+  const { providers, routers: chains } = config
+  const close = () => setOpen(null)
 
-  const draft: Draft = {
-    revision: saved.revision,
-    providers: providers.map((p) => p.value),
-    routers: chains.map((c) => c.value),
-  }
-  const dirty = JSON.stringify(toDocument(draft)) !== JSON.stringify(toDocument(toDraft(saved)))
-
-  useBlocker({
-    shouldBlockFn: () => dirty && !window.confirm('Leave without saving your changes?'),
-    enableBeforeUnload: () => dirty,
-  })
-
-  function reset(config: ConfigResponse) {
-    setSaved(config)
-    setProviders(keyed(toDraft(config).providers))
-    setChains(keyed(toDraft(config).routers))
-    setErrors([])
-  }
-
-  async function run(action: () => Promise<ConfigResponse>, done: string) {
-    setSaving(true)
+  async function save(nextProviders: ConfigProvider[], nextChains: Chain[]): Promise<Outcome> {
     try {
-      reset(await action())
-      if (done) toast.success(done)
+      const body = toDocument({ revision: config.revision, providers: nextProviders, routers: nextChains })
+      setConfig(await api<ConfigResponse>('/api/config', { method: 'PUT', body }))
+      toast.success('Saved. The next request uses these settings.')
+      return null
     } catch (e) {
-      if (!handleAuthError(e)) setErrors(e instanceof ApiError ? e.errors : [(e as Error).message])
-    } finally {
-      setSaving(false)
+      if (handleAuthError(e)) return []
+      return e instanceof ApiError ? e.errors : [(e as Error).message]
     }
   }
 
-  const save = () =>
-    run(
-      () => api('/api/config', { method: 'PUT', body: toDocument(draft) }),
-      'Saved. The next request uses these settings.',
+  const saveProviders = (next: ConfigProvider[], renames?: Map<string, string>) =>
+    save(next, reconcileChains(chains, next, renames))
+
+  const saveProvider = (index: number | undefined, provider: ConfigProvider) => {
+    const before = index === undefined ? undefined : providers[index]
+    // Chains follow a provider that changes its name.
+    const renames = new Map(
+      before?.models.map((m) => [`${referenceOf(before)}:${m.name}`, `${referenceOf(provider)}:${m.name}`]),
     )
-  const discard = () => run(() => api('/api/config'), '')
-  const options = targetOptions(draft.providers)
+    return saveProviders(put(providers, index, provider), renames)
+  }
+
+  const saveModel = (at: number, index: number | undefined, model: ConfigModel) => {
+    const provider = providers[at]
+    const before = index === undefined ? undefined : provider.models[index]
+    const reference = referenceOf(provider)
+    const renames = new Map(before && [[`${reference}:${before.name}`, `${reference}:${model.name.trim()}`]])
+    return saveProviders(put(providers, at, { ...provider, models: put(provider.models, index, model) }), renames)
+  }
+
+  const withoutModel = (at: number, index: number) =>
+    put(providers, at, { ...providers[at], models: without(providers[at].models, index) })
+
+  const removeProviders = (title: string, next: ConfigProvider[]) => (
+    <FormDialog
+      title={title}
+      description={effect(chains, reconcileChains(chains, next))}
+      submitLabel="Remove"
+      destructive
+      onSubmit={() => saveProviders(next)}
+      onClose={close}
+    />
+  )
+
+  function dialog() {
+    if (!open) return null
+    switch (open.kind) {
+      case 'provider':
+        return (
+          <ProviderDialog
+            initial={open.provider === undefined ? newProvider() : providers[open.provider]}
+            types={config.providerTypes}
+            onSave={(provider) => saveProvider(open.provider, provider)}
+            onClose={close}
+          />
+        )
+      case 'model':
+        return (
+          <ModelDialog
+            initial={open.model === undefined ? newModel() : providers[open.provider].models[open.model]}
+            providerType={providers[open.provider].type}
+            onSave={(model) => saveModel(open.provider, open.model, model)}
+            onClose={close}
+          />
+        )
+      case 'chain':
+        return (
+          <ChainDialog
+            initial={open.chain === undefined ? newChain() : chains[open.chain]}
+            options={targetOptions(providers)}
+            onSave={(chain) => save(providers, put(chains, open.chain, chain))}
+            onClose={close}
+          />
+        )
+      case 'remove-provider':
+        return removeProviders(
+          `Remove ${referenceOf(providers[open.provider])} and its key?`,
+          without(providers, open.provider),
+        )
+      case 'remove-model':
+        return removeProviders(
+          `Remove ${providers[open.provider].models[open.model].name}?`,
+          withoutModel(open.provider, open.model),
+        )
+      case 'remove-chain':
+        return (
+          <FormDialog
+            title={`Remove the chain “${chains[open.chain].name}”?`}
+            description="Its models stay configured."
+            submitLabel="Remove"
+            destructive
+            onSubmit={() => save(providers, without(chains, open.chain))}
+            onClose={close}
+          />
+        )
+    }
+  }
 
   return (
-    <Tabs defaultValue="providers" className="gap-4 pb-24">
+    <Tabs defaultValue="providers" className="gap-4">
       <TabsList>
         <TabsTrigger value="providers">Providers and models</TabsTrigger>
         <TabsTrigger value="chains">Fallback chains</TabsTrigger>
       </TabsList>
       <TabsContent value="providers" className="page-in flex flex-col gap-4">
-        {providers.map(({ key, value }) => (
+        {providers.map((provider, at) => (
           <ProviderCard
-            key={key}
-            provider={value}
-            types={saved.providerTypes}
-            status={saved.status}
-            onChange={(next) => setProviders((all) => all.map((p) => (p.key === key ? { key, value: next } : p)))}
-            onRemove={() => setProviders((all) => all.filter((p) => p.key !== key))}
+            key={provider.id}
+            provider={provider}
+            status={config.status}
+            onEdit={() => setOpen({ kind: 'provider', provider: at })}
+            onRemove={() => setOpen({ kind: 'remove-provider', provider: at })}
+            onAddModel={() => setOpen({ kind: 'model', provider: at })}
+            onEditModel={(model) => setOpen({ kind: 'model', provider: at, model })}
+            onRemoveModel={(model) => setOpen({ kind: 'remove-model', provider: at, model })}
+            onImport={(names) =>
+              saveProviders(put(providers, at, { ...provider, models: addModels(provider.models, names) }))
+            }
           />
         ))}
-        <Button
-          variant="outline"
-          className="self-start"
-          onClick={() => setProviders((all) => [...all, ...keyed([newProvider()])])}
-        >
+        <Button variant="outline" className="self-start" onClick={() => setOpen({ kind: 'provider' })}>
           <RiAddLine /> Add provider
         </Button>
       </TabsContent>
@@ -106,53 +204,19 @@ function Editor({ initial }: { initial: ConfigResponse }) {
         <p className="text-sm text-muted-foreground">
           Models are tried from first to last. A Claude model without a chain goes to your subscription.
         </p>
-        {chains.map(({ key, value }) => (
+        {chains.map((chain, at) => (
           <ChainCard
-            key={key}
-            chain={value}
-            options={options}
-            onChange={(next) => setChains((all) => all.map((c) => (c.key === key ? { key, value: next } : c)))}
-            onRemove={() => setChains((all) => all.filter((c) => c.key !== key))}
+            key={chain.name}
+            chain={chain}
+            onEdit={() => setOpen({ kind: 'chain', chain: at })}
+            onRemove={() => setOpen({ kind: 'remove-chain', chain: at })}
           />
         ))}
-        <Button
-          variant="outline"
-          className="self-start"
-          onClick={() => setChains((all) => [...all, ...keyed([newChain()])])}
-        >
+        <Button variant="outline" className="self-start" onClick={() => setOpen({ kind: 'chain' })}>
           <RiAddLine /> Add chain
         </Button>
       </TabsContent>
-
-      <div
-        className={`fixed right-4 bottom-4 left-4 z-30 mx-auto max-w-2xl rounded-xl border bg-card/90 p-3 shadow-lg backdrop-blur transition-all duration-200 md:left-64 ${
-          dirty || errors.length > 0 ? '' : 'pointer-events-none invisible translate-y-4 opacity-0'
-        }`}
-      >
-        <div className="flex flex-col gap-2">
-          {errors.length > 0 && (
-            <Alert variant="destructive" className="max-h-40 overflow-auto">
-              <AlertTitle>Not saved</AlertTitle>
-              <AlertDescription>
-                {errors.map((message) => (
-                  <p key={message}>{message}</p>
-                ))}
-              </AlertDescription>
-            </Alert>
-          )}
-          <div className="flex items-center justify-end gap-3">
-            <p role="status" className="mr-auto text-sm font-medium">
-              Unsaved changes
-            </p>
-            <Button variant="outline" disabled={saving || (!dirty && errors.length === 0)} onClick={discard}>
-              Discard
-            </Button>
-            <Button disabled={saving || !dirty} onClick={save}>
-              Save changes
-            </Button>
-          </div>
-        </div>
-      </div>
+      {dialog()}
     </Tabs>
   )
 }

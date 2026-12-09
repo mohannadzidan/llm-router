@@ -23,7 +23,7 @@ function gatewayKey() {
   }
 }
 
-async function modelOptions(key) {
+async function picker(key) {
   let response
   try {
     response = await fetch(`${url}/api/picker`, {
@@ -35,7 +35,7 @@ async function modelOptions(key) {
   }
   if (response.status === 401) return fail(`the router at ${url} rejected the key in ${dataDir}.`)
   if (!response.ok) return fail(`the router at ${url} answered ${response.status}.`)
-  return (await response.json()).options
+  return response.json()
 }
 
 async function main() {
@@ -43,13 +43,16 @@ async function main() {
   // For signing in to the dashboard.
   if (args[0] === '--gateway-key') return console.log(key)
 
-  const options = await modelOptions(key)
+  const { options, contextWindow } = await picker(key)
   const env = { ...process.env, ANTHROPIC_BASE_URL: url }
   // Any of these would replace the subscription login or the model choice.
   for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL']) delete env[name]
   env.ANTHROPIC_CUSTOM_HEADERS = [process.env.ANTHROPIC_CUSTOM_HEADERS, `x-gateway-key: ${key}`]
     .filter(Boolean)
     .join('\n')
+
+  // Claude Code assumes 1M for a model it doesn't know. This leaves Claude models as they are.
+  if (contextWindow && !env.CLAUDE_CODE_MAX_CONTEXT_TOKENS) env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(contextWindow)
 
   const own = args.some((a) => a === '--settings' || a.startsWith('--settings='))
   if (own && options.length > 0)

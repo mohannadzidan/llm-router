@@ -167,6 +167,32 @@ describe('configuration', () => {
     expect(await document()).toEqual(before)
   })
 
+  it('saves a provider before it has any models', async () => {
+    const { call, document } = setup(yamlFor('http://127.0.0.1:1'))
+    const next = await document()
+    next.providers.push({ type: 'openai', name: 'later', apiKey: 'typed', models: [] })
+    const res = await call('PUT', '/api/config', next)
+    expect(res.statusCode).toBe(200)
+    expect(res.json().providers.at(-1).models).toEqual([])
+  })
+
+  it('rejects two different providers under one name', async () => {
+    const { call, document } = setup(yamlFor('http://127.0.0.1:1'))
+    const next = await document()
+    const name = next.providers[0].name ?? next.providers[0].type
+    next.providers.push({ type: 'openai', name, baseUrl: 'http://elsewhere/v1', apiKey: 'typed', models: [] })
+    const res = await call('PUT', '/api/config', next)
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error.errors[0]).toContain('Two different providers')
+  })
+
+  it('keeps the key when only the path on the same host changes', async () => {
+    const { call, document } = setup(yamlFor('http://127.0.0.1:1'))
+    const next = await document()
+    next.providers[0].baseUrl = 'http://127.0.0.1:1/another/v1'
+    expect((await call('PUT', '/api/config', next)).statusCode).toBe(200)
+  })
+
   it('says which field is wrong', async () => {
     const { call, document } = setup(yamlFor('http://127.0.0.1:1'))
     const next = await document()

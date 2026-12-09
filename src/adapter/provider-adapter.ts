@@ -23,6 +23,8 @@ export interface CallContext {
   onUsage: (tokens: Partial<Tokens>) => void
 }
 
+export const NO_ANSWER = 'Provider sent no answer. Check that its base URL is the API address, often ending in /v1.'
+
 /** Parts after which the client has, or is about to have, output we cannot take back. */
 const OUTPUT_PARTS = new Set(['text-delta', 'reasoning-delta', 'tool-input-start', 'tool-call', 'finish'])
 
@@ -49,6 +51,10 @@ function createSdkModel(model: Model): LanguageModel {
 
 function toFailure(err: unknown): Failure {
   const message = err instanceof Error ? err.message : String(err)
+  // A "successful" status on a failed call means the body was not an answer.
+  if (APICallError.isInstance(err) && err.statusCode != null && err.statusCode < 400) {
+    return { kind: 'transient', status: 502, message: NO_ANSWER }
+  }
   if (APICallError.isInstance(err) && err.statusCode != null) {
     return {
       kind: classifyStatus(err.statusCode),
@@ -124,6 +130,12 @@ export async function callAdapter(
     }
     limit.reset()
     if (OUTPUT_PARTS.has(part.type)) first = part
+  }
+
+  // The SDK "finishes" even when what came back was no answer at all, such as a website's page.
+  if (first.type === 'finish' && !first.totalUsage?.inputTokens && !first.totalUsage?.outputTokens) {
+    limit.clear()
+    return { ok: false, failure: { kind: 'transient', status: 502, message: NO_ANSWER } }
   }
 
   async function* chunks(): AsyncGenerator<unknown> {

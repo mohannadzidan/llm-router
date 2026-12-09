@@ -68,10 +68,37 @@ describe('lrclaude', () => {
     expect(args[0]).toBe('--settings')
     expect(JSON.parse(args[1]).modelPicker.options.map((o: { model: string }) => o.model)).toEqual([
       'inkling',
+      'nv:chained',
       'nv:alone',
     ])
+    // No window was set, so Claude Code is left to its own.
+    expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined()
     expect(args[1]).not.toContain(key)
     expect(args.slice(2)).toEqual(['--resume'])
+  })
+
+  it('tells Claude Code the smallest context window set on a model', async () => {
+    const { run, url, key } = await setup()
+    const headers = { 'x-gateway-key': key, 'content-type': 'application/json' }
+    const document = (await (await fetch(`${url}/api/config`, { headers })).json()) as any
+    const { revision, routers } = document
+    const providers = document.providers.map((p: any) => ({
+      id: p.id,
+      type: p.type,
+      name: p.name,
+      baseUrl: p.baseUrl,
+      models: [
+        { name: 'chained', contextWindow: 200_000 },
+        { name: 'alone', contextWindow: 128_000 },
+      ],
+    }))
+    await fetch(`${url}/api/config`, { method: 'PUT', headers, body: JSON.stringify({ revision, providers, routers }) })
+
+    const started = JSON.parse((await run([])).stdout)
+    expect(started.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('128000')
+    // The viewer's own setting wins.
+    const own = JSON.parse((await run([], { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '5' })).stdout)
+    expect(own.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('5')
   })
 
   it('prints the key for signing in to the dashboard', async () => {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { addModels, move, targetOptions, toDocument } from './draft'
+import { addModels, move, newProvider, reconcileChains, targetOptions, toDocument } from './draft'
 import { cacheHitRate, fillBuckets, parsePeriod, rangeQuery, resolvePeriod } from './range'
 
-const model = { name: ' m ', upstreamName: '', maxOutputTokens: null, reasoningEffort: null }
+const model = { name: ' m ', upstreamName: '', maxOutputTokens: null, reasoningEffort: null, contextWindow: null }
 const provider = {
   id: 1,
   type: 'openai',
@@ -23,7 +23,7 @@ describe('toDocument', () => {
       name: 'nv',
       baseUrl: null,
       auth: null,
-      models: [{ name: 'm', upstreamName: null, maxOutputTokens: null, reasoningEffort: null }],
+      models: [{ name: 'm', upstreamName: null, maxOutputTokens: null, reasoningEffort: null, contextWindow: null }],
     })
   })
 
@@ -33,9 +33,30 @@ describe('toDocument', () => {
   })
 })
 
+describe('reconcileChains', () => {
+  const entry = (name: string) => ({
+    name,
+    upstreamName: null,
+    maxOutputTokens: null,
+    reasoningEffort: null,
+    contextWindow: null,
+  })
+  const providers = [{ ...newProvider(), name: 'new', models: [entry('a')] }]
+  const chains = [
+    { name: 'one', targets: ['old:a', 'old:gone', 'claude-subscription:claude-x'] },
+    { name: 'two', targets: ['old:gone'] },
+  ]
+
+  it('follows renames, drops what is gone and removes emptied chains', () => {
+    expect(reconcileChains(chains, providers, new Map([['old:a', 'new:a']]))).toEqual([
+      { name: 'one', targets: ['new:a', 'claude-subscription:claude-x'] },
+    ])
+  })
+})
+
 describe('addModels', () => {
   it('drops empty rows and skips what is already there', () => {
-    const empty = { name: '', upstreamName: null, maxOutputTokens: null, reasoningEffort: null }
+    const empty = { name: '', upstreamName: null, maxOutputTokens: null, reasoningEffort: null, contextWindow: null }
     const alias = { ...empty, name: 'short', upstreamName: 'org/long' }
     expect(addModels([empty, alias], ['org/long', 'new']).map((m) => m.name)).toEqual(['short', 'new'])
   })

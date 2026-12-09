@@ -40,8 +40,9 @@ export function validateConfig(
   rawRouters: unknown[],
   env: NodeJS.ProcessEnv,
   errors: string[] = [],
+  minModels = 1,
 ): Config {
-  const providers = parseList(providerSchema(env), rawProviders, 'providers', errors)
+  const providers = parseList(providerSchema(env, minModels), rawProviders, 'providers', errors)
   const routers = parseList(routerSchema, rawRouters, 'routers', errors)
 
   const names = new Set<string>()

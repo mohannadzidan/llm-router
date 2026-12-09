@@ -1,8 +1,9 @@
+import type { ReactNode } from 'react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 export interface Option {
   value: string
-  label: string
+  label: ReactNode
 }
 
 export function Choice({
