@@ -17,6 +17,7 @@ export type AdapterValue = { stream: false; body: object } | { stream: true; chu
 export interface CallContext {
   signal?: AbortSignal
   timeouts: Timeouts
+  fetch?: typeof fetch
   /** Called once when a successful stream ends: with the failure if it broke off. */
   onStreamEnd: (failure?: Failure) => void
   /** Token counts, as soon as the provider reports them. */
@@ -28,22 +29,22 @@ export const NO_ANSWER = 'Provider sent no answer. Check that its base URL is th
 /** Parts after which the client has, or is about to have, output we cannot take back. */
 const OUTPUT_PARTS = new Set(['text-delta', 'reasoning-delta', 'tool-input-start', 'tool-call', 'finish'])
 
-function createSdkModel(model: Model): LanguageModel {
-  const apiKey = model.apiKey
+function createSdkModel(model: Model, fetch?: typeof globalThis.fetch): LanguageModel {
+  const { apiKey, headers } = model
   switch (model.provider) {
     case 'openai':
       // Compatible servers (Ollama, vLLM, ...) implement Chat Completions, not the Responses API.
       return model.baseUrl
-        ? createOpenAI({ apiKey, baseURL: model.baseUrl }).chat(model.upstreamModel)
-        : createOpenAI({ apiKey })(model.upstreamModel)
+        ? createOpenAI({ apiKey, headers, fetch, baseURL: model.baseUrl }).chat(model.upstreamModel)
+        : createOpenAI({ apiKey, headers, fetch })(model.upstreamModel)
     case 'anthropic':
-      return createAnthropic({ apiKey })(model.upstreamModel)
+      return createAnthropic({ apiKey, headers, fetch })(model.upstreamModel)
     case 'groq':
-      return createGroq({ apiKey })(model.upstreamModel)
+      return createGroq({ apiKey, headers, fetch })(model.upstreamModel)
     case 'together':
-      return createTogetherAI({ apiKey })(model.upstreamModel)
+      return createTogetherAI({ apiKey, headers, fetch })(model.upstreamModel)
     case 'google':
-      return createGoogleGenerativeAI({ apiKey })(model.upstreamModel)
+      return createGoogleGenerativeAI({ apiKey, headers, fetch })(model.upstreamModel)
     default:
       throw new Error(`Unsupported provider: ${model.provider}`)
   }
@@ -78,7 +79,7 @@ export async function callAdapter(
     options = { ...options, maxOutputTokens: Math.min(options.maxOutputTokens ?? cap, cap) }
   }
   const providerOptions = model.reasoningEffort ? { openai: { reasoningEffort: model.reasoningEffort } } : undefined
-  const sdkModel = createSdkModel(model)
+  const sdkModel = createSdkModel(model, context.fetch)
   const limit = deadline(context.signal, stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs)
 
   if (!stream) {

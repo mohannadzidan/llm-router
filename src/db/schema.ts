@@ -1,4 +1,5 @@
-import { integer, sqliteTable, text, uniqueIndex, index } from 'drizzle-orm/sqlite-core'
+import { integer, real, sqliteTable, text, uniqueIndex, index } from 'drizzle-orm/sqlite-core'
+import type { Price } from '../config/types'
 
 export const providers = sqliteTable('providers', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -8,10 +9,16 @@ export const providers = sqliteTable('providers', {
   name: text('name'),
   baseUrl: text('base_url'),
   auth: text('auth'),
+  /** Passthrough providers only: tell them which client is calling. */
+  forwardClientHeaders: integer('forward_client_headers', { mode: 'boolean' }).notNull().default(false),
+  /** Estimate costs at what a model costs where it is paid for, not at this provider's price. */
+  marketPricing: integer('market_pricing', { mode: 'boolean' }).notNull().default(false),
   /** Encrypted key, or null when the key comes from `keyReference`. */
   keyEncrypted: text('key_encrypted'),
   /** A `${NAME}` environment reference, kept as written. */
   keyReference: text('key_reference'),
+  /** Custom headers as encrypted JSON: some providers authenticate with one. */
+  headersEncrypted: text('headers_encrypted'),
   /** The first characters of a stored key, to tell keys apart. */
   keyPreview: text('key_preview'),
 })
@@ -30,6 +37,10 @@ export const models = sqliteTable(
     reasoningEffort: text('reasoning_effort'),
     /** Tokens the model can hold. Only told to clients; the router does not enforce it. */
     contextWindow: integer('context_window'),
+    /** US dollars per million tokens, for estimating what requests cost. */
+    price: text('price', { mode: 'json' }).$type<Price>(),
+    /** Offered to clients by itself in the gateway's model list. Fallback chains always are. */
+    listed: integer('listed', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => [uniqueIndex('models_provider_name').on(table.providerId, table.name)],
 )
@@ -55,7 +66,7 @@ export const meta = sqliteTable('meta', {
   value: text('value').notNull(),
 })
 
-/** One row per attempt on a target. Never holds prompts or responses. */
+/** One row per attempt on a target: counts only. Anything said is in `requestDetails`. */
 export const usage = sqliteTable(
   'usage',
   {
@@ -72,6 +83,26 @@ export const usage = sqliteTable(
     cacheWriteTokens: integer('cache_write_tokens').notNull(),
     status: integer('status').notNull(),
     durationMs: integer('duration_ms').notNull(),
+    /** Estimated at the model's price when it was recorded; null when it had none. */
+    costUsd: real('cost_usd'),
   },
   (table) => [index('usage_created_at').on(table.createdAt), index('usage_session').on(table.sessionId)],
 )
+
+/**
+ * What was exchanged with the provider, with secrets masked. Bodies, which hold prompts,
+ * are kept for failed attempts only. Old rows are removed; their `usage` rows stay.
+ */
+export const requestDetails = sqliteTable('request_details', {
+  usageId: integer('usage_id')
+    .primaryKey()
+    .references(() => usage.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  method: text('method').notNull(),
+  requestHeaders: text('request_headers', { mode: 'json' }).$type<Record<string, string>>().notNull(),
+  requestBody: text('request_body'),
+  responseStatus: integer('response_status'),
+  responseHeaders: text('response_headers', { mode: 'json' }).$type<Record<string, string>>().notNull(),
+  responseBody: text('response_body'),
+  error: text('error'),
+})

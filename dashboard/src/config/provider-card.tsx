@@ -1,34 +1,57 @@
-import { RiAddLine, RiDeleteBinLine, RiPencilLine } from '@remixicon/react'
+import { useState } from 'react'
+import { RiAddLine, RiDeleteBinLine, RiMagicLine, RiPencilLine } from '@remixicon/react'
+import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { referenceOf } from '@/lib/draft'
+import { referenceOf, type Known } from '@/lib/draft'
 import { formatCompact } from '@/lib/format'
-import type { ConfigProvider, ConfigResponse } from '@/lib/types'
+import type { ConfigProvider } from '@/lib/types'
+import { handleAuthError } from '@/lib/use-api'
 import { ModelImport } from './model-import'
+import { fetchModelInfo } from './model-info'
+import { PausedBadge, type Breakers } from './paused-badge'
 import type { Outcome } from '@/components/form-dialog'
 
 export function ProviderCard({
   provider,
-  status,
+  breakers,
   onEdit,
   onRemove,
   onAddModel,
   onEditModel,
   onRemoveModel,
   onImport,
+  onFill,
 }: {
   provider: ConfigProvider
-  status: ConfigResponse['status']
+  breakers: Breakers
   onEdit: () => void
   onRemove: () => void
   onAddModel: () => void
   onEditModel: (index: number) => void
   onRemoveModel: (index: number) => void
-  onImport: (names: string[]) => Promise<Outcome>
+  onImport: (names: string[], known: Known) => Promise<Outcome>
+  /** Saves what the catalog knows into models that lack it. */
+  onFill: (known: Known) => Promise<Outcome>
 }) {
+  const [filling, setFilling] = useState(false)
+  const incomplete = provider.models.filter((m) => m.contextWindow === null)
+
+  async function fill() {
+    setFilling(true)
+    try {
+      const ids = incomplete.map((m) => m.upstreamName?.trim() || m.name.trim())
+      const failed = await onFill(await fetchModelInfo(provider, ids))
+      if (failed) toast.error(failed.join('. '))
+    } catch (e) {
+      if (!handleAuthError(e)) toast.error((e as Error).message)
+    } finally {
+      setFilling(false)
+    }
+  }
+
   const reference = referenceOf(provider)
-  const paused = (model: string) => status.find((s) => s.provider === reference && s.model === model)
   const key = provider.keyReference ?? (provider.keyPreview ? `${provider.keyPreview}…` : 'not set')
 
   return (
@@ -37,6 +60,13 @@ export function ProviderCard({
         <CardTitle className="flex items-center gap-2">
           {reference}
           <Badge variant="secondary">{provider.type}</Badge>
+          {provider.headers.length > 0 && (
+            <Badge variant="outline">
+              {provider.headers.length} custom {provider.headers.length === 1 ? 'header' : 'headers'}
+            </Badge>
+          )}
+          {provider.forwardClientHeaders && <Badge variant="outline">forwards client headers</Badge>}
+          {provider.marketPricing && <Badge variant="outline">market prices</Badge>}
         </CardTitle>
         <CardDescription className="break-all">
           {provider.baseUrl && <>{provider.baseUrl} · </>}
@@ -67,11 +97,15 @@ export function ProviderCard({
                     <span className="text-xs break-all text-muted-foreground">→ {model.upstreamName}</span>
                   )}
                   {model.reasoningEffort && <Badge variant="outline">reasoning: {model.reasoningEffort}</Badge>}
+                  {model.listed && <Badge variant="secondary">listed</Badge>}
                   {model.contextWindow && <Badge variant="outline">{formatCompact(model.contextWindow)} context</Badge>}
-                  {model.maxOutputTokens && <Badge variant="outline">max {model.maxOutputTokens} tokens</Badge>}
-                  {paused(model.name) && (
-                    <Badge variant="destructive">Paused {Math.ceil(paused(model.name)!.retryInMs / 1000)} s</Badge>
+                  {model.price && (
+                    <Badge variant="outline">
+                      custom price ${model.price.input} / ${model.price.output}
+                    </Badge>
                   )}
+                  {model.maxOutputTokens && <Badge variant="outline">max {model.maxOutputTokens} tokens</Badge>}
+                  <PausedBadge breakers={breakers} provider={reference} model={model.name} />
                 </div>
                 <Button variant="ghost" size="icon-sm" aria-label={`Edit ${model.name}`} onClick={() => onEditModel(i)}>
                   <RiPencilLine />
@@ -93,6 +127,11 @@ export function ProviderCard({
             <RiAddLine /> Add model
           </Button>
           <ModelImport provider={provider} onImport={onImport} />
+          {incomplete.length > 0 && (
+            <Button variant="outline" size="sm" disabled={filling} onClick={fill}>
+              <RiMagicLine /> {filling ? 'Looking up…' : 'Fill in context windows'}
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>

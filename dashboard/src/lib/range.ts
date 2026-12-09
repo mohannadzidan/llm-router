@@ -80,7 +80,17 @@ export function fillBuckets(buckets: Bucket[], size: number, from: number | unde
   const filled: Bucket[] = []
   for (let start = begin; start <= to; start += size) {
     filled.push(
-      byStart.get(start) ?? { start, requests: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      byStart.get(start) ?? {
+        start,
+        requests: 0,
+        failed: 0,
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        cost: 0,
+        unpriced: 0,
+      },
     )
   }
   return filled

@@ -1,4 +1,5 @@
-import type { Config, ProviderName } from '../config/types'
+import { lookUp, marketPrice, type ModelCatalog } from '../config/catalog'
+import type { Price, Config, ProviderName } from '../config/types'
 import { CircuitBreaker } from '../health/circuit-breaker'
 
 export interface Model {
@@ -12,14 +13,27 @@ export interface Model {
   apiKey: string
   baseUrl?: string
   auth?: 'bearer' | 'x-api-key'
+  forwardClientHeaders?: boolean
+  marketPricing?: boolean
+  headers?: Record<string, string>
   maxOutputTokens?: number
   reasoningEffort?: string
 }
+
+/** What must not be recorded from an exchange with this target. */
+export const hiddenFor = ({ apiKey, headers = {} }: Model) => ({
+  secrets: [apiKey, ...Object.values(headers)],
+  headers: Object.keys(headers),
+})
 
 export class ModelRegistry {
   private routerMap: Map<string, Model[]> = new Map()
   private instances: Map<string, Model> = new Map()
   private byReference: Map<string, Model[]> = new Map()
+  /** Where unset prices come from. */
+  catalog?: ModelCatalog
+  private listed: string[] = []
+  private prices = new Map<string, Price>()
   private readonly subscriptionModels: Map<string, Model> = new Map()
 
   constructor(
@@ -52,6 +66,9 @@ export class ModelRegistry {
           apiKey: entry.api_key,
           baseUrl: entry.base_url,
           auth: entry.auth,
+          forwardClientHeaders: entry.forward_client_headers,
+          marketPricing: entry.market_pricing,
+          headers: entry.headers,
           maxOutputTokens: settings?.max_output_tokens ?? entry.max_output_tokens,
           reasoningEffort: settings?.reasoning_effort ?? entry.reasoning_effort,
         }
@@ -73,6 +90,19 @@ export class ModelRegistry {
     }
 
     this.byReference = modelInstances
+    this.prices = new Map(
+      config.providers.flatMap((entry) =>
+        entry.models.flatMap((id) => {
+          const price = entry.model_settings?.[id]?.price
+          return price ? [[`${entry.name ?? entry.provider}:${id}`, price] as const] : []
+        }),
+      ),
+    )
+    this.listed = config.providers.flatMap((entry) =>
+      entry.models
+        .filter((id) => entry.model_settings?.[id]?.listed)
+        .map((id) => `${entry.name ?? entry.provider}:${id}`),
+    )
 
     this.instances = next
     this.routerMap = routerMap
@@ -96,13 +126,53 @@ export class ModelRegistry {
 
   /** Targets whose breaker is currently open. */
   getStatus() {
-    return [...this.instances.values()]
+    return this.targets()
       .map((m) => ({ provider: m.name, model: m.model, retryInMs: this.health.remainingMs(m) }))
       .filter((m) => m.retryInMs > 0)
   }
 
+  /** Closes the breakers of a model, for every key it has. */
+  resetBreaker(provider: string, model: string): void {
+    for (const target of this.targets()) {
+      if (target.name === provider && target.model === model) this.health.reset(target)
+    }
+  }
+
+  private targets(): Model[] {
+    return [...this.instances.values(), ...this.subscriptionModels.values()]
+  }
+
   getRouterNames(): string[] {
     return Array.from(this.routerMap.keys())
+  }
+
+  /** The price set on the model, else the catalog's: the market's, if the provider asks for that. */
+  priceOf({ name, model, provider, baseUrl, upstreamModel, marketPricing }: Model): Price | undefined {
+    const set = this.prices.get(`${name}:${model}`)
+    if (set || provider === 'claude-subscription') return set
+    const catalog = this.catalog?.peek()
+    if (!catalog) return undefined
+    const market = marketPricing ? marketPrice(catalog, upstreamModel)?.price : undefined
+    return market ?? lookUp(catalog, { type: provider, baseUrl }, upstreamModel)?.price ?? undefined
+  }
+
+  /**
+   * The price for a past request, whose model may since have been renamed or removed. It was
+   * recorded under a name or, before short names, under the provider's ID.
+   */
+  priceForRecorded(provider: string, model: string): Price | undefined {
+    const known = [...this.byReference.values()].map((keys) => keys[0]).filter((m) => m.name === provider)
+    const target =
+      known.find((m) => m.model === model) ??
+      known.find((m) => m.upstreamModel === model) ??
+      // Gone from the configuration: ask the catalog about the recorded name itself.
+      (known[0] && { ...known[0], model, upstreamModel: model })
+    return target && this.priceOf(target)
+  }
+
+  /** What clients are offered: every chain, and the single models marked as listed. */
+  getListedModels(): string[] {
+    return [...new Set([...this.getRouterNames(), ...this.listed])]
   }
 
   /** A router's chain, or the keys of one model asked for as `provider:model`. */

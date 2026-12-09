@@ -11,6 +11,12 @@ export interface ProviderEntry {
   base_url?: string
   /** anthropic-compatible only: how the key is sent. */
   auth?: 'bearer' | 'x-api-key'
+  /** anthropic and anthropic-compatible only: also send the headers that identify the client. */
+  forward_client_headers?: boolean
+  /** Estimate costs at market price rather than this provider's, such as for a free tier. */
+  market_pricing?: boolean
+  /** Sent with every request to this provider, over any header of the same name. */
+  headers?: Record<string, string>
   /** Router model name to the provider's own name for it. */
   model_map?: Record<string, string>
   /** Translated providers only: lowers max_tokens for models that accept less than the client asks. */
@@ -21,7 +27,18 @@ export interface ProviderEntry {
   model_settings?: Record<string, ModelSettings>
 }
 
+/** US dollars per million tokens. */
+export interface Price {
+  input: number
+  output: number
+  cacheRead?: number | null
+  cacheWrite?: number | null
+}
+
 export interface ModelSettings {
+  price?: Price
+  /** Offered by itself in the model list, as `provider:model`. */
+  listed?: boolean
   max_output_tokens?: number
   reasoning_effort?: string
 }

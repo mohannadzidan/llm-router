@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { KEY as GATEWAY, makeApp } from './testing/app'
 import { buildApp } from './app'
 import { ModelRegistry } from './registry/model-registry'
 import type { Config } from './config/types'
@@ -28,6 +29,17 @@ describe('GET /v1/models', () => {
     expect(body.data).toHaveLength(1)
     expect(body.data[0].id).toBe('fast')
     expect(body.data[0].owned_by).toBe('llm-router')
+  })
+})
+
+describe('listed models', () => {
+  it('adds the ones marked as listed to the chains', async () => {
+    const { app: listing } = makeApp(
+      [{ provider: 'openai', api_key: 'k', models: ['shown', 'hidden'], model_settings: { shown: { listed: true } } }],
+      [{ name: 'chain', models: ['openai:hidden'] }],
+    )
+    const res = await listing.inject({ method: 'GET', url: '/v1/models', headers: { 'x-gateway-key': GATEWAY } })
+    expect(res.json().data.map((m: { id: string }) => m.id)).toEqual(['chain', 'openai:shown'])
   })
 })
 

@@ -5,7 +5,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { PageHeader } from '@/layout/page-header'
 import { RangePicker, usePeriod } from '@/layout/range-picker'
 import { Pager, PAGE_SIZE } from '@/components/pager'
-import { formatAgo, formatDateTime, formatExact } from '@/lib/format'
+import { formatAgo, formatDateTime, formatExact, formatTotalCost } from '@/lib/format'
 import { rangeQuery } from '@/lib/range'
 import type { SessionTotals } from '@/lib/types'
 import { useApi } from '@/lib/use-api'
@@ -53,6 +53,7 @@ export function Sessions() {
                       {s.label}
                     </TableHead>
                   ))}
+                  <TableHead className="text-right">Est. cost</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -78,6 +79,7 @@ export function Sessions() {
                         {formatExact(session[s.key])}
                       </TableCell>
                     ))}
+                    <TableCell className="text-right tabular-nums">{formatTotalCost(session)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

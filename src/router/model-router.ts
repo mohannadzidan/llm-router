@@ -1,4 +1,4 @@
-import type { ModelRegistry } from '../registry/model-registry'
+import { hiddenFor, type ModelRegistry } from '../registry/model-registry'
 import { callAdapter, type AdapterValue } from '../adapter/provider-adapter'
 import { buildSdkOptions, type ChatRequest, type SdkOptions } from '../adapter/request'
 import type { Timeouts } from './deadline'
@@ -54,13 +54,17 @@ export async function route(
 
   let tracker: Tracker = NO_TRACKING
   const result = await withFallback<AdapterValue>(targets, health, async (model) => {
-    const track = context.usage.start({
-      api: 'openai',
-      sessionId: context.sessionId,
-      requestedModel: routerName,
-      provider: model.name,
-      model: model.model,
-    })
+    const track = context.usage.start(
+      {
+        api: 'openai',
+        sessionId: context.sessionId,
+        requestedModel: routerName,
+        provider: model.name,
+        model: model.model,
+        price: registry.priceOf(model),
+      },
+      hiddenFor(model),
+    )
     tracker = track
     const attempt = await callAdapter(
       model,
@@ -69,9 +73,10 @@ export async function route(
       {
         signal: context.signal,
         timeouts: context.timeouts,
+        fetch: track.fetch,
         onUsage: track.tokens,
         onStreamEnd: (failure) => {
-          track.end(failure?.status ?? 200)
+          track.end(failure?.status ?? 200, failure?.message)
           if (!failure) health.success(model)
           else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
           else health.failure(model, failure.kind, failure.retryAfterMs)
@@ -79,7 +84,7 @@ export async function route(
       },
       openAiFormat(routerName),
     )
-    if (!attempt.ok) track.end(attempt.failure.status)
+    if (!attempt.ok) track.end(attempt.failure.status, attempt.failure.message)
     return attempt
   })
 

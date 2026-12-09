@@ -35,39 +35,57 @@ describe('CircuitBreaker', () => {
     expect(breaker.tryAcquire(target)).toBe(true)
   })
 
-  it('stays open for an hour on a broken target', () => {
+  it('opens at once on a broken target', () => {
     const { breaker, target } = setup()
     breaker.failure(target, 'broken')
-    expect(breaker.remainingMs(target)).toBe(3_600_000)
+    expect(breaker.remainingMs(target)).toBe(10_000)
   })
 
-  it('lets one trial through, then doubles the wait up to ten minutes', () => {
+  it('lets one trial through, then doubles the wait from ten seconds up to an hour', () => {
     const { breaker, target, advance } = setup()
     for (let i = 0; i < 3; i++) breaker.failure(target, 'transient')
-    for (const wait of [30_000, 60_000, 120_000, 240_000, 480_000, 600_000, 600_000]) {
-      expect(breaker.remainingMs(target)).toBe(wait)
-      advance(wait)
+    for (const seconds of [10, 20, 40, 80, 160, 320, 640, 1280, 2560, 3600, 3600]) {
+      expect(breaker.remainingMs(target)).toBe(seconds * 1000)
+      advance(seconds * 1000)
       expect(breaker.tryAcquire(target)).toBe(true)
       expect(breaker.tryAcquire(target)).toBe(false)
       breaker.failure(target, 'transient')
     }
-    advance(600_000)
+    advance(3_600_000)
     breaker.tryAcquire(target)
     breaker.success(target)
     expect(breaker.tryAcquire(target)).toBe(true)
     expect(breaker.tryAcquire(target)).toBe(true)
   })
 
+  it('waits no longer than an hour, whatever the provider asks', () => {
+    const { breaker, target } = setup()
+    breaker.failure(target, 'rate_limit', 86_400_000)
+    expect(breaker.remainingMs(target)).toBe(3_600_000)
+  })
+
+  it('starts over after a reset', () => {
+    const { breaker, target, advance } = setup()
+    breaker.failure(target, 'broken')
+    advance(10_000)
+    breaker.tryAcquire(target)
+    breaker.failure(target, 'broken')
+    breaker.reset(target)
+    expect(breaker.tryAcquire(target)).toBe(true)
+    breaker.failure(target, 'broken')
+    expect(breaker.remainingMs(target)).toBe(10_000)
+  })
+
   it('does not escalate for requests already in flight', () => {
     const { breaker, target } = setup()
     for (let i = 0; i < 10; i++) breaker.failure(target, 'rate_limit')
-    expect(breaker.remainingMs(target)).toBe(30_000)
+    expect(breaker.remainingMs(target)).toBe(10_000)
   })
 
   it('frees the trial slot when a request is released', () => {
     const { breaker, target, advance } = setup()
     breaker.failure(target, 'rate_limit')
-    advance(30_000)
+    advance(10_000)
     breaker.tryAcquire(target)
     breaker.release(target)
     expect(breaker.tryAcquire(target)).toBe(true)

@@ -2,6 +2,7 @@ import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import {
   RiBarChartBoxLine,
   RiChat3Line,
+  RiExchangeLine,
   RiLogoutBoxRLine,
   RiMoonLine,
   RiRouteLine,
@@ -16,6 +17,7 @@ import { clearKey } from '@/lib/api'
 const NAV = [
   { to: '/', label: 'Overview', icon: RiBarChartBoxLine },
   { to: '/sessions', label: 'Sessions', icon: RiChat3Line },
+  { to: '/requests', label: 'Requests', icon: RiExchangeLine },
   { to: '/configuration', label: 'Configuration', icon: RiSettings3Line },
 ] as const
 

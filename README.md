@@ -74,7 +74,7 @@ The router generates the gateway key on first start, in `data/gateway.key`. `lrc
 
 Adding models to `/model` needs Claude Code 2.1.242 or later.
 
-Each model is listed as `model · provider`, so the same model from two providers can be told apart. Fallback chains are listed under their own names.
+`/model` lists your fallback chains under their own names. To list a single model too, edit it in the dashboard and tick **List in the gateway's models**; it appears as `model · provider`. Models are unlisted by default, but can still be asked for as `provider:model` (`lrclaude --model nvidia:z-ai/glm-5.3-flash`).
 
 Claude Code assumes a 1M context window for a model it doesn't know. Set **Context window** on your models in the dashboard, and `lrclaude` passes the smallest one on as `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
 
@@ -88,7 +88,37 @@ Open `http://127.0.0.1:28799` and sign in with the key from `lrclaude --gateway-
 - **Sessions:** the same figures per Claude Code session, and each session's requests.
 - **Configuration:** providers, keys, models and fallback chains. Changes apply without a restart.
 
-Prompts and responses are never recorded.
+Prompts and responses are not recorded, except the start of those that fail (see **Request details**).
+
+### Forward client headers
+
+For `anthropic` and `anthropic-compatible` providers you can turn on **Forward client headers**. The provider is then told which app is calling (`user-agent`, `x-app`, `x-stainless-*` and the Claude Code session ID), exactly as that app sent them. Logins, cookies and the gateway key are never forwarded. It is off by default.
+
+### Model names and sizes
+
+When you add or import a model, its name in the router is filled in from the provider's ID, such as `glm-5.3-flash` for `z-ai/glm-5.3-flash`; you can change it. The dashboard also looks up its context window (and, for `openai` providers, its reasoning efforts) in the public [models.dev](https://models.dev) catalog. The router downloads the whole catalog at most once a day and sends nothing about your setup. Values for a proxy come from other providers serving a model of the same name, so check them.
+
+### Estimated cost
+
+A model's price in US dollars per million tokens comes from models.dev, so there is nothing to enter for a model it knows. For one it does not know, the model dialog asks for the four prices (0 by default); you can also override a known price, for instance on a proxy that charges differently.
+
+A request is priced when it is recorded, and a later price change does not rewrite it. Requests with no price, or a price of zero, are priced once their model gets one.
+
+Some free tiers, such as NVIDIA's, are listed as $0. To see what the same use would cost when paid for, turn on **Price at market rates** on the provider: it takes the maker's price, or the one most other hosts ask. Requests already recorded at $0 are repriced; turning it off later does not undo that.
+
+These are estimates: long-context price tiers are ignored. Claude subscription requests are not priced. A `+` after a total means some requests in it have no price.
+
+The catalog is kept in `data/models-catalog.json`, downloaded again only when it is over a day old and something needs it. If that download fails, the old copy is used.
+
+### Request details
+
+**Requests** lists every call to a provider. Open one to see its URL, the headers sent and received, and for a failure the error and the first 1,000 characters of each body. **Failed requests therefore store part of your prompt.** Logins, keys, cookies and custom header values are masked. The newest 5,000 requests keep these details; the token counts of older ones remain.
+
+Requests the router turns away before calling a provider, such as an unknown model, are not listed.
+
+### Custom headers
+
+A provider can carry headers that are sent with every request to it, including **Fetch models**. They replace headers of the same name, `authorization` among them. They are encrypted in the database, but shown in full to anyone signed in to the dashboard. In `providers.yaml`, use `headers: {Name: value}`.
 
 ### Where things are stored
 
@@ -193,10 +223,10 @@ Each provider, model and key combination has its own breaker.
 |---|---|
 | 429 | Open at once, for `retry-after` if given |
 | 5xx, 529, timeout, network error | Open after 3 in a row |
-| 401, 402, 403, 404 | Open for one hour |
+| 401, 402, 403, 404 | Open at once |
 | Any other 4xx | Returned to the client, no fallback |
 
-An open breaker waits 30 seconds, doubling up to 10 minutes, then lets one trial request through. Fallback happens only before any output has reached the client.
+An open breaker waits 10 seconds, doubling each time the trial fails, up to one hour. A `retry-after` from the provider is followed instead, also up to one hour. Then one trial request goes through. The dashboard counts the wait down under **Configuration** and can reset it. Fallback happens only before any output has reached the client.
 
 On `/v1/messages`, a request with a single target is always sent and the provider's own response is returned. A 401 or 403 from the subscription is returned to Claude Code, which refreshes its login.
 
@@ -262,7 +292,7 @@ When a `provider:model` reference matches multiple `providers.yaml` entries (sam
 
 ### `GET /v1/models`
 
-Returns the list of named routers as an OpenAI-compatible model list.
+Returns an OpenAI-compatible list of the fallback chains, followed by the models marked as listed, as `provider:model`.
 
 ```json
 {

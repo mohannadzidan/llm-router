@@ -1,6 +1,6 @@
 import { providerName } from '@/components/model-name'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { formatExact } from '@/lib/format'
+import { formatExact, formatTotalCost } from '@/lib/format'
 import type { ModelTotals } from '@/lib/types'
 import { SERIES } from './series'
 
@@ -19,6 +19,7 @@ export function ModelTable({ rows }: { rows: ModelTotals[] }) {
               {s.label}
             </TableHead>
           ))}
+          <TableHead className="text-right">Est. cost</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -33,6 +34,7 @@ export function ModelTable({ rows }: { rows: ModelTotals[] }) {
                 {formatExact(row[s.key])}
               </TableCell>
             ))}
+            <TableCell className="text-right tabular-nums">{formatTotalCost(row)}</TableCell>
           </TableRow>
         ))}
       </TableBody>

@@ -5,7 +5,7 @@ import { meta, models, providers, routers, routerTargets } from '../db/schema'
 import { keyPreview, type SecretBox } from '../db/secrets'
 import logger from '../logger'
 import { ConfigError, readConfigFiles, retireConfigFiles, validateConfig } from './loader'
-import { PROVIDERS, type Config, type ProviderEntry, type ProviderName } from './types'
+import { type Price, PROVIDERS, type Config, type ProviderEntry, type ProviderName } from './types'
 import { sameDestination, type DiscoveryTarget } from './discover'
 
 /** Environment variables the dashboard may point a provider at. */
@@ -14,6 +14,15 @@ const KEY_VARIABLE = /^\$\{(?!GATEWAY_KEY\})[A-Za-z_]\w*_(KEY|TOKEN)(_\d+)?\}$/
 const optionalText = z.string().min(1).nullish()
 
 /** What the dashboard sends: the whole configuration, replacing the stored one. */
+const headerList = z.array(z.strictObject({ name: z.string(), value: z.string() }))
+
+type Header = z.infer<typeof headerList>[number]
+
+const toRecord = (headers: Header[]) => Object.fromEntries(headers.map((h) => [h.name, h.value]))
+
+/** A record cannot hold a name twice, so this has to be seen in the list. */
+const repeatsAName = (headers: Header[]) => new Set(headers.map((h) => h.name.toLowerCase())).size !== headers.length
+
 export const documentSchema = z.strictObject({
   revision: z.number().int(),
   providers: z.array(
@@ -23,6 +32,9 @@ export const documentSchema = z.strictObject({
       name: optionalText,
       baseUrl: optionalText,
       auth: optionalText,
+      forwardClientHeaders: z.boolean().nullish(),
+      marketPricing: z.boolean().nullish(),
+      headers: headerList.nullish(),
       /** A new key or `${NAME}` reference; leave out to keep the stored one. */
       apiKey: optionalText,
       models: z.array(
@@ -32,6 +44,15 @@ export const documentSchema = z.strictObject({
           maxOutputTokens: z.number().int().positive().nullish(),
           reasoningEffort: optionalText,
           contextWindow: z.number().int().positive().nullish(),
+          price: z
+            .strictObject({
+              input: z.number().nonnegative(),
+              output: z.number().nonnegative(),
+              cacheRead: z.number().nonnegative().nullish(),
+              cacheWrite: z.number().nonnegative().nullish(),
+            })
+            .nullish(),
+          listed: z.boolean().nullish(),
         }),
       ),
     }),
@@ -48,6 +69,13 @@ export const discoverySchema = z.strictObject({
   baseUrl: optionalText,
   auth: optionalText,
   apiKey: optionalText,
+  headers: headerList.nullish(),
+})
+
+export const modelInfoSchema = z.strictObject({
+  type: z.enum(PROVIDERS),
+  baseUrl: optionalText,
+  names: z.array(z.string().min(1).max(200)).min(1).max(2000),
 })
 
 export class StaleRevisionError extends Error {
@@ -62,6 +90,9 @@ interface Stored {
   name: string | null
   baseUrl: string | null
   auth: string | null
+  forwardClientHeaders: boolean
+  marketPricing: boolean
+  headers: Header[]
   /** The key as it would be written in YAML: literal or reference. */
   key: string
   models: Array<{
@@ -70,6 +101,8 @@ interface Stored {
     maxOutputTokens: number | null
     reasoningEffort: string | null
     contextWindow: number | null
+    price: Price | null
+    listed: boolean
   }>
 }
 
@@ -86,6 +119,9 @@ function toRaw(entry: Stored) {
     ...(entry.name && { name: entry.name }),
     ...(entry.baseUrl && { base_url: entry.baseUrl }),
     ...(entry.auth && { auth: entry.auth }),
+    ...(entry.forwardClientHeaders && { forward_client_headers: true }),
+    ...(entry.marketPricing && { market_pricing: true }),
+    ...(entry.headers.length > 0 && { headers: toRecord(entry.headers) }),
     ...(Object.keys(modelMap).length > 0 && { model_map: modelMap }),
   }
 }
@@ -112,7 +148,11 @@ export class ConfigStore {
       .from(providers)
       .orderBy(asc(providers.position))
       .all()
-      .map((row) => ({ ...row, models: modelRows.filter((m) => m.providerId === row.id) }))
+      .map((row) => ({
+        ...row,
+        headers: this.storedHeaders(row.headersEncrypted),
+        models: modelRows.filter((m) => m.providerId === row.id),
+      }))
   }
 
   private chains() {
@@ -123,6 +163,14 @@ export class ConfigStore {
       .orderBy(asc(routers.position))
       .all()
       .map((r) => ({ name: r.name, targets: targets.filter((t) => t.routerId === r.id).map((t) => t.ref) }))
+  }
+
+  private storedHeaders(sealed: string | null): Header[] {
+    if (sealed === null) return []
+    const plain = this.secrets.open(sealed)
+    if (plain !== undefined) return headerList.parse(JSON.parse(plain))
+    logger.warn('Stored headers cannot be decrypted: enter them again')
+    return []
   }
 
   private storedKey(row: { keyReference: string | null; keyEncrypted: string | null }): string | undefined {
@@ -146,6 +194,9 @@ export class ConfigStore {
       name: p.name ?? null,
       baseUrl: p.base_url ?? null,
       auth: p.auth ?? null,
+      forwardClientHeaders: p.forward_client_headers ?? false,
+      marketPricing: p.market_pricing ?? false,
+      headers: Object.entries<string>(p.headers ?? {}).map(([name, value]) => ({ name, value })),
       key: p.api_key,
       models: (p.models as string[]).map((name) => ({
         name,
@@ -153,6 +204,8 @@ export class ConfigStore {
         maxOutputTokens: p.max_output_tokens ?? null,
         reasoningEffort: p.reasoning_effort ?? null,
         contextWindow: null,
+        price: null,
+        listed: false,
       })),
     }))
     const chains = (raw.routers as Array<{ name: string; models: string[] }>).map((r) => ({
@@ -194,6 +247,8 @@ export class ConfigStore {
           {
             ...(m.maxOutputTokens !== null && { max_output_tokens: m.maxOutputTokens }),
             ...(m.reasoningEffort !== null && { reasoning_effort: m.reasoningEffort }),
+            ...(m.listed && { listed: true }),
+            ...(m.price && { price: m.price }),
           },
         ]),
       )
@@ -211,6 +266,9 @@ export class ConfigStore {
         name: row.name,
         baseUrl: row.baseUrl,
         auth: row.auth,
+        forwardClientHeaders: row.forwardClientHeaders,
+        marketPricing: row.marketPricing,
+        headers: row.headers,
         keyReference: row.keyReference,
         keyPreview: row.keyReference ? keyPreview(this.env[row.keyReference.slice(2, -1)] ?? '') : row.keyPreview,
         keyReadable: this.storedKey(row) !== undefined,
@@ -220,6 +278,8 @@ export class ConfigStore {
           maxOutputTokens: m.maxOutputTokens,
           reasoningEffort: m.reasoningEffort,
           contextWindow: m.contextWindow,
+          price: m.price,
+          listed: m.listed,
         })),
       })),
       routers: this.chains(),
@@ -247,7 +307,8 @@ export class ConfigStore {
     if (input.type === 'anthropic-compatible' && !input.baseUrl) fail('Enter the base URL first')
     if (input.baseUrl && !/^https?:\/\//.test(input.baseUrl)) fail('The base URL must start with http:// or https://')
 
-    return { type: input.type, baseUrl: input.baseUrl ?? undefined, auth: input.auth ?? undefined, key: key! }
+    const headers = toRecord(input.headers ?? existing?.headers ?? [])
+    return { type: input.type, baseUrl: input.baseUrl ?? undefined, auth: input.auth ?? undefined, key: key!, headers }
   }
 
   /** Replaces the configuration, or throws and leaves it as it was. */
@@ -276,6 +337,8 @@ export class ConfigStore {
         errors.push(`${label}: enter the base URL itself, not a reference`)
       }
 
+      if (repeatsAName(p.headers ?? [])) errors.push(`${label}: a header is listed twice`)
+
       if (p.type !== 'openai' && p.models.some((m) => m.reasoningEffort)) {
         errors.push(`${label}: reasoning effort is only valid for the openai provider`)
       }
@@ -287,6 +350,9 @@ export class ConfigStore {
         name: p.name ?? null,
         baseUrl: p.baseUrl ?? null,
         auth: p.auth ?? null,
+        forwardClientHeaders: p.forwardClientHeaders ?? false,
+        marketPricing: p.marketPricing ?? false,
+        headers: p.headers ?? [],
         key: key ?? '',
         models: p.models.map((m) => ({
           name: m.name,
@@ -294,6 +360,8 @@ export class ConfigStore {
           maxOutputTokens: m.maxOutputTokens ?? null,
           reasoningEffort: m.reasoningEffort ?? null,
           contextWindow: m.contextWindow ?? null,
+          price: m.price ?? null,
+          listed: m.listed ?? false,
         })),
       }
     })
@@ -340,6 +408,9 @@ export class ConfigStore {
           name: entry.name,
           baseUrl: entry.baseUrl,
           auth: entry.auth,
+          forwardClientHeaders: entry.forwardClientHeaders,
+          marketPricing: entry.marketPricing,
+          headersEncrypted: entry.headers.length > 0 ? this.secrets.seal(JSON.stringify(entry.headers)) : null,
           keyEncrypted: reference ? null : this.secrets.seal(entry.key),
           keyReference: reference ? entry.key : null,
           keyPreview: reference ? null : keyPreview(entry.key),

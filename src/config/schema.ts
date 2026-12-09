@@ -21,6 +21,30 @@ const fromEnv = (env: NodeJS.ProcessEnv) =>
   })
 
 /** `minModels` is 0 for stored providers: the dashboard adds a provider first and its models after. */
+/** These describe the connection or the body, which the router sets itself. */
+const RESERVED_HEADERS = new Set([
+  'accept-encoding',
+  'connection',
+  'content-length',
+  'content-type',
+  'host',
+  'transfer-encoding',
+])
+
+/** Messages name the header and never quote its value, which may be a secret. */
+const headersSchema = z.record(z.string(), z.string('must be text')).superRefine((headers, context) => {
+  const fail = (message: string) => context.addIssue({ code: 'custom', message })
+  const seen = new Set<string>()
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase()
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) fail(`"${name}" is not a valid header name`)
+    else if (RESERVED_HEADERS.has(lower)) fail(`"${name}" is set by the router and cannot be changed`)
+    else if (!/^[\t\x20-\x7e]+$/.test(value)) fail(`the value of "${name}" must be one line of plain characters`)
+    if (seen.has(lower)) fail(`"${name}" is listed twice`)
+    seen.add(lower)
+  }
+})
+
 export const providerSchema = (env: NodeJS.ProcessEnv, minModels = 1) =>
   z
     .strictObject({
@@ -32,6 +56,9 @@ export const providerSchema = (env: NodeJS.ProcessEnv, minModels = 1) =>
       models: z.array(text, 'must be a list').min(minModels, 'must not be empty'),
       base_url: fromEnv(env).optional(),
       auth: z.enum(['bearer', 'x-api-key'], 'must be "bearer" or "x-api-key"').optional(),
+      forward_client_headers: z.boolean('must be true or false').optional(),
+      market_pricing: z.boolean('must be true or false').optional(),
+      headers: headersSchema.optional(),
       model_map: z.record(z.string(), text).optional(),
       max_output_tokens: z.int('must be a whole number').positive('must be positive').optional(),
       reasoning_effort: text.optional(),
@@ -41,6 +68,9 @@ export const providerSchema = (env: NodeJS.ProcessEnv, minModels = 1) =>
       const compatible = entry.provider === 'anthropic-compatible'
       if (entry.base_url !== undefined && !compatible && entry.provider !== 'openai') {
         fail('base_url is only valid for openai and anthropic-compatible providers')
+      }
+      if (entry.forward_client_headers && !compatible && entry.provider !== 'anthropic') {
+        fail('forward_client_headers is only valid for anthropic and anthropic-compatible providers')
       }
       if (compatible && entry.base_url === undefined) fail('anthropic-compatible needs a base_url')
       if (entry.reasoning_effort !== undefined && entry.provider !== 'openai') {

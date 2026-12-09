@@ -10,6 +10,7 @@ import { registerChatRoute } from './routes/chat'
 import { registerMessagesRoute } from './routes/messages'
 import { ANTHROPIC_URL } from './adapter/passthrough'
 import { registerAdminRoutes } from './routes/admin'
+import { ModelCatalog } from './config/catalog'
 import type { Db } from './db'
 import type { ConfigStore } from './config/store'
 import { NO_RECORDER, type UsageRecorder } from './usage/recorder'
@@ -23,6 +24,8 @@ export interface AppOptions {
   usage?: UsageRecorder
   /** Serves the usage and configuration API. */
   admin?: { db: Db; store: ConfigStore }
+  /** Where model sizes and prices are looked up, and where that copy is kept. */
+  catalog?: ModelCatalog
   /** The built dashboard. */
   dashboardDir?: string
 }
@@ -50,7 +53,11 @@ export function buildApp(registry: ModelRegistry, options: AppOptions): FastifyI
   const usage = options.usage ?? NO_RECORDER
   registerChatRoute(app, registry, timeouts, usage)
   registerMessagesRoute(app, registry, usage, { timeouts, anthropicUrl: options.anthropicUrl ?? ANTHROPIC_URL })
-  if (options.admin) registerAdminRoutes(app, options.admin.db, options.admin.store, registry)
+  if (options.admin) {
+    const catalog = options.catalog ?? new ModelCatalog()
+    registry.catalog = catalog
+    registerAdminRoutes(app, options.admin.db, options.admin.store, registry, catalog)
+  }
   if (options.dashboardDir && fs.existsSync(options.dashboardDir)) {
     app.register(fastifyStatic, { root: options.dashboardDir })
     // The dashboard routes in the browser, so its other URLs get the same page.

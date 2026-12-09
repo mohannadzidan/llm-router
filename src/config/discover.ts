@@ -1,3 +1,4 @@
+import { anthropicRoot } from '../adapter/passthrough'
 import type { ProviderName } from './types'
 
 export interface DiscoveryTarget {
@@ -5,11 +6,12 @@ export interface DiscoveryTarget {
   baseUrl?: string
   auth?: string
   key: string
+  headers?: Record<string, string>
 }
 
 export class DiscoveryError extends Error {}
 
-const DEFAULT_URLS: Partial<Record<ProviderName, string>> = {
+export const DEFAULT_URLS: Partial<Record<ProviderName, string>> = {
   openai: 'https://api.openai.com/v1',
   groq: 'https://api.groq.com/openai/v1',
   together: 'https://api.together.xyz/v1',
@@ -33,10 +35,10 @@ export function sameDestination(saved: Destination, next: Destination): boolean 
   return originOf(saved) === originOf(next)
 }
 
-function request({ type, baseUrl, auth, key }: DiscoveryTarget, page?: string) {
+function request({ type, baseUrl, auth, key, headers: custom }: DiscoveryTarget, page?: string) {
   const base = (baseUrl ?? DEFAULT_URLS[type] ?? '').replace(/\/+$/, '')
   // An Anthropic-compatible base URL stops before `/v1`; the others include it.
-  const url = new URL(type === 'anthropic-compatible' ? `${base}/v1/models` : `${base}/models`)
+  const url = new URL(type === 'anthropic-compatible' ? `${anthropicRoot(base)}/v1/models` : `${base}/models`)
   const headers: Record<string, string> = {}
 
   if (type === 'google') {
@@ -51,6 +53,7 @@ function request({ type, baseUrl, auth, key }: DiscoveryTarget, page?: string) {
   } else {
     headers.authorization = `Bearer ${key}`
   }
+  for (const [name, value] of Object.entries(custom ?? {})) headers[name.toLowerCase()] = value
   return { url, headers }
 }
 

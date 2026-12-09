@@ -5,6 +5,8 @@ export interface Totals {
   output: number
   cacheRead: number
   cacheWrite: number
+  cost: number
+  unpriced: number
 }
 
 export type ModelTotals = Totals & { provider: string; model: string }
@@ -29,6 +31,7 @@ export interface RequestRow {
   cacheWriteTokens: number
   status: number
   durationMs: number
+  costUsd: number | null
 }
 
 export interface SessionDetail {
@@ -43,12 +46,48 @@ export interface RequestPage {
   statuses: Array<{ status: number; count: number }>
 }
 
+export interface RequestDetail {
+  request: RequestRow & { sessionId: string | null }
+  /** null once the request is too old to keep them. */
+  details: {
+    url: string
+    method: string
+    requestHeaders: Record<string, string>
+    requestBody: string | null
+    responseStatus: number | null
+    responseHeaders: Record<string, string>
+    responseBody: string | null
+    error: string | null
+  } | null
+}
+
+/** US dollars per million tokens. */
+export interface Price {
+  input: number
+  output: number
+  cacheRead?: number | null
+  cacheWrite?: number | null
+}
+
+export interface ModelInfo {
+  price: Price | null
+  market: { price: Price; source: string } | null
+  name: string | null
+  contextWindow: number | null
+  maxOutputTokens: number | null
+  efforts: string[]
+  source: string
+  exact: boolean
+}
+
 export interface ConfigModel {
   name: string
   upstreamName: string | null
   maxOutputTokens: number | null
   reasoningEffort: string | null
   contextWindow: number | null
+  listed: boolean
+  price: Price | null
 }
 
 export interface ConfigProvider {
@@ -57,6 +96,9 @@ export interface ConfigProvider {
   name: string | null
   baseUrl: string | null
   auth: string | null
+  forwardClientHeaders: boolean
+  marketPricing: boolean
+  headers: Array<{ name: string; value: string }>
   models: ConfigModel[]
   keyReference?: string | null
   keyPreview?: string | null

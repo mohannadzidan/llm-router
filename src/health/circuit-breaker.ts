@@ -1,11 +1,9 @@
 export type FailureKind = 'rate_limit' | 'transient' | 'broken'
 
 const FAILURES_TO_OPEN = 3
-const BASE_COOLDOWN_MS = 30_000
-const MAX_COOLDOWN_MS = 600_000
-/** For failures that waiting a few seconds will not fix: bad key, no credit, unknown model. */
-const BROKEN_COOLDOWN_MS = 3_600_000
-const MAX_RETRY_AFTER_MS = 86_400_000
+const BASE_COOLDOWN_MS = 10_000
+/** No wait is longer than this, not even one the provider asks for. */
+const MAX_COOLDOWN_MS = 3_600_000
 
 interface State {
   failures: number
@@ -43,6 +41,11 @@ export class CircuitBreaker<T extends object> {
     this.states.delete(target)
   }
 
+  /** Forgets what is known about a target, so that the next request tries it. */
+  reset(target: T): void {
+    this.states.delete(target)
+  }
+
   /** The request ended without telling us anything about the target's health. */
   release(target: T): void {
     this.state(target).probing = false
@@ -62,11 +65,9 @@ export class CircuitBreaker<T extends object> {
     // Requests already in flight when the breaker opened must not double the cooldown.
     if (!alreadyOpen) state.trips++
 
-    let cooldown =
-      kind === 'broken' ? BROKEN_COOLDOWN_MS : Math.min(BASE_COOLDOWN_MS * 2 ** (state.trips - 1), MAX_COOLDOWN_MS)
-    if (kind === 'rate_limit' && retryAfterMs !== undefined) {
-      cooldown = Math.min(retryAfterMs, MAX_RETRY_AFTER_MS)
-    }
+    // What a provider asks for beats the doubling schedule.
+    const asked = kind === 'rate_limit' ? retryAfterMs : undefined
+    const cooldown = Math.min(asked ?? BASE_COOLDOWN_MS * 2 ** (state.trips - 1), MAX_COOLDOWN_MS)
     state.openUntil = Math.max(state.openUntil ?? 0, now + cooldown)
   }
 

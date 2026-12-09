@@ -6,17 +6,19 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { usePeriod } from '@/layout/range-picker'
-import { formatDateTime, formatDuration, formatExact } from '@/lib/format'
+import { formatCost, formatDateTime, formatDuration, formatExact } from '@/lib/format'
 import { rangeQuery } from '@/lib/range'
 import type { RequestPage } from '@/lib/types'
 import { useApi } from '@/lib/use-api'
 import { usePage } from '@/lib/use-page'
 import { REFRESH_MS } from '@/pages/overview'
+import { RequestDialog } from './request-dialog'
 import { SERIES } from './series'
 import { Failed, Loading } from './status'
 
-/** A session's requests, newest first, a page at a time. `refresh` counts the viewer's refreshes. */
-export function RequestList({ sessionId, now, refresh }: { sessionId: string; now: number; refresh: number }) {
+/** Requests, newest first, a page at a time: one session's, or all. `refresh` counts the viewer's refreshes. */
+export function RequestList({ sessionId, now, refresh }: { sessionId?: string; now: number; refresh: number }) {
+  const [opened, setOpened] = useState<number | null>(null)
   const period = usePeriod()
   const [status, setStatus] = useState('all')
   const [page, setPage] = usePage(JSON.stringify([sessionId, period, status]))
@@ -26,7 +28,7 @@ export function RequestList({ sessionId, now, refresh }: { sessionId: string; no
   query.set('offset', String(page * PAGE_SIZE))
   if (status !== 'all') query.set('status', status)
   const { data, error, stale, reload } = useApi<RequestPage>(
-    `/api/usage/sessions/${encodeURIComponent(sessionId)}/requests?${query}`,
+    `${sessionId ? `/api/usage/sessions/${encodeURIComponent(sessionId)}/requests` : '/api/requests'}?${query}`,
     // Later pages stay still while they are being read.
     page === 0 ? REFRESH_MS : undefined,
   )
@@ -69,13 +71,23 @@ export function RequestList({ sessionId, now, refresh }: { sessionId: string; no
                       {s.label}
                     </TableHead>
                   ))}
+                  <TableHead className="text-right">Est. cost</TableHead>
                   <TableHead className="text-right">Took</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.requests.map((r) => (
-                  <TableRow key={r.id}>
-                    <TableCell className="text-muted-foreground">{formatDateTime(r.createdAt)}</TableCell>
+                  <TableRow key={r.id} className="cursor-pointer" onClick={() => setOpened(r.id)}>
+                    <TableCell>
+                      {/* The row is the pointer's target; this is the keyboard's. */}
+                      <button
+                        type="button"
+                        className="text-muted-foreground underline-offset-4 hover:underline"
+                        aria-label={`Open the request of ${formatDateTime(r.createdAt)}`}
+                      >
+                        {formatDateTime(r.createdAt)}
+                      </button>
+                    </TableCell>
                     <TableCell>
                       <ModelRef reference={r.requestedModel} />
                     </TableCell>
@@ -91,12 +103,13 @@ export function RequestList({ sessionId, now, refresh }: { sessionId: string; no
                     <TableCell className="text-right tabular-nums">{formatExact(r.outputTokens)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatExact(r.cacheReadTokens)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatExact(r.cacheWriteTokens)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatCost(r.costUsd)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatDuration(r.durationMs)}</TableCell>
                   </TableRow>
                 ))}
                 {data.requests.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={9} className="py-6 text-center text-muted-foreground">
+                    <TableCell colSpan={10} className="py-6 text-center text-muted-foreground">
                       No requests match.
                     </TableCell>
                   </TableRow>
@@ -107,6 +120,7 @@ export function RequestList({ sessionId, now, refresh }: { sessionId: string; no
           </div>
         )}
       </CardContent>
+      {opened !== null && <RequestDialog id={opened} onClose={() => setOpened(null)} />}
     </Card>
   )
 }

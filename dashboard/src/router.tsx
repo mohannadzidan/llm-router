@@ -3,6 +3,7 @@ import { AppShell } from '@/layout/app-shell'
 import { parsePeriod, type Period } from '@/lib/range'
 import { ConfigPage } from '@/config/config-page'
 import { Overview } from '@/pages/overview'
+import { Requests } from '@/pages/requests'
 import { SessionDetailPage } from '@/pages/session-detail'
 import { Sessions } from '@/pages/sessions'
 
@@ -20,6 +21,7 @@ const routeTree = rootRoute.addChildren([
   page('/', Overview),
   page('/sessions', Sessions),
   page('/sessions/$sessionId', SessionDetailPage),
+  page('/requests', Requests),
   page('/configuration', ConfigPage),
 ])
 

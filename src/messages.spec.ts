@@ -56,6 +56,81 @@ const send = (app: ReturnType<typeof makeApp>['app'], payload = raw, url = '/v1/
   app.inject({ method: 'POST', url, headers: { ...headers, ...extra }, payload })
 const streaming = raw.replace('{', '{"stream":true,')
 
+describe('forwarding client headers', () => {
+  const client = {
+    'user-agent': 'claude-cli/2.1 (external, cli)',
+    'x-app': 'cli',
+    'x-stainless-lang': 'js',
+    'x-claude-code-session-id': 'session-1',
+    cookie: 'private=1',
+  }
+
+  async function seenBy(forward: boolean | undefined) {
+    const fake = await start(okJson)
+    const { app } = makeApp(
+      [
+        {
+          provider: 'anthropic-compatible',
+          name: 'other',
+          api_key: 'other-key',
+          base_url: fake.url,
+          models: ['m'],
+          forward_client_headers: forward,
+        },
+      ],
+      [{ name: 'm', models: ['other:m'] }],
+    )
+    await send(app, '{"model":"m","messages":[]}', '/v1/messages', client)
+    return fake.seen[0].headers
+  }
+
+  it('sends only what says who is calling, and no login', async () => {
+    const seen = await seenBy(true)
+    const { cookie: _cookie, ...identifying } = client
+    expect(seen).toMatchObject(identifying)
+    expect(seen.cookie).toBeUndefined()
+    expect(seen.authorization).toBe('Bearer other-key')
+    expect(seen['x-gateway-key']).toBeUndefined()
+    expect(JSON.stringify(seen)).not.toContain('sk-ant')
+    expect(seen['anthropic-beta']).toBe('context-1m')
+  })
+
+  it('lets a configured header win over the router and the client', async () => {
+    const fake = await start(okJson)
+    const { app } = makeApp(
+      [
+        {
+          provider: 'anthropic-compatible',
+          name: 'other',
+          api_key: 'other-key',
+          base_url: fake.url,
+          models: ['m'],
+          headers: { 'X-Title': 'my router', Authorization: 'Token abc' },
+        },
+      ],
+      [{ name: 'm', models: ['other:m'] }],
+    )
+    await send(app, '{"model":"m","messages":[]}', '/v1/messages')
+    expect(fake.seen[0].headers).toMatchObject({ 'x-title': 'my router', authorization: 'Token abc' })
+  })
+
+  it('does not double the /v1 of a base URL that has one', async () => {
+    const fake = await start(okJson)
+    const { app } = makeApp(
+      [{ provider: 'anthropic-compatible', name: 'other', api_key: 'k', base_url: `${fake.url}/v1/`, models: ['m'] }],
+      [{ name: 'm', models: ['other:m'] }],
+    )
+    await send(app, '{"model":"m","messages":[]}', '/v1/messages')
+    expect(fake.seen[0].url).toBe('/v1/messages')
+  })
+
+  it('is off unless asked for', async () => {
+    const seen = await seenBy(undefined)
+    for (const name of ['x-app', 'x-stainless-lang', 'x-claude-code-session-id']) expect(seen[name]).toBeUndefined()
+    expect(seen['user-agent']).not.toBe(client['user-agent'])
+  })
+})
+
 describe('subscription passthrough', () => {
   async function setup(...behaviors: Behavior[]) {
     const claude = await start(...behaviors)

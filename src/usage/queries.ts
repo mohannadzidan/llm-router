@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, isNull, lt, sql, type SQL } from 'drizzle-orm'
 import type { Db } from '../db'
-import { usage } from '../db/schema'
+import { requestDetails, usage } from '../db/schema'
 
 export interface Range {
   from?: number
@@ -17,6 +17,9 @@ const totals = {
   output: sql<number>`coalesce(sum(${usage.outputTokens}), 0)`,
   cacheRead: sql<number>`coalesce(sum(${usage.cacheReadTokens}), 0)`,
   cacheWrite: sql<number>`coalesce(sum(${usage.cacheWriteTokens}), 0)`,
+  cost: sql<number>`coalesce(sum(${usage.costUsd}), 0)`,
+  /** Requests that used tokens but have no price, so are missing from `cost`. */
+  unpriced: sql<number>`coalesce(sum(${usage.costUsd} is null and ${usage.inputTokens} + ${usage.outputTokens} + ${usage.cacheReadTokens} + ${usage.cacheWriteTokens} > 0), 0)`,
 }
 
 const modelColumns = { provider: usage.provider, model: usage.model }
@@ -100,9 +103,9 @@ export function session(db: Db, id: string, range: Range) {
   }
 }
 
-/** One page of a session's requests, with the status codes that can be filtered on. */
-export function requests(db: Db, id: string, range: Range, { limit, offset }: Page, status?: StatusFilter) {
-  const all = within(range, ofSession(id))
+/** One page of requests, of one session or of all, with the status codes that can be filtered on. */
+export function requests(db: Db, id: string | undefined, range: Range, { limit, offset }: Page, status?: StatusFilter) {
+  const all = id === undefined ? within(range) : within(range, ofSession(id))
   const where = status === undefined ? all : and(all, withStatus(status))
   return {
     requests: db
@@ -122,4 +125,12 @@ export function requests(db: Db, id: string, range: Range, { limit, offset }: Pa
       .orderBy(usage.status)
       .all(),
   }
+}
+
+/** One request and what was exchanged for it, which old requests no longer have. */
+export function request(db: Db, id: number) {
+  const row = db.select().from(usage).where(eq(usage.id, id)).get()
+  if (!row) return undefined
+  const details = db.select().from(requestDetails).where(eq(requestDetails.usageId, id)).get()
+  return { request: row, details: details ?? null }
 }

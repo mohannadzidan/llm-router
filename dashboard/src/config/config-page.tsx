@@ -8,6 +8,7 @@ import { PageHeader } from '@/layout/page-header'
 import { api, ApiError } from '@/lib/api'
 import {
   addModels,
+  fillDetails,
   newChain,
   newModel,
   newProvider,
@@ -73,6 +74,21 @@ function Editor({ initial }: { initial: ConfigResponse }) {
   const { providers, routers: chains } = config
   const close = () => setOpen(null)
 
+  // Pauses come and go while the page is open, so they are asked for again and again.
+  const paused = useApi<{ status: ConfigResponse['status'] }>('/api/breakers', 5000)
+  const breakers = {
+    status: paused.data?.status ?? config.status,
+    reset: async (provider: string, model: string) => {
+      try {
+        await api('/api/breakers/reset', { method: 'POST', body: { provider, model } })
+        paused.reload()
+        toast.success(`${model} will be tried on the next request.`)
+      } catch (e) {
+        if (!handleAuthError(e)) toast.error((e as Error).message)
+      }
+    },
+  }
+
   async function save(nextProviders: ConfigProvider[], nextChains: Chain[]): Promise<Outcome> {
     try {
       const body = toDocument({ revision: config.revision, providers: nextProviders, routers: nextChains })
@@ -135,7 +151,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
         return (
           <ModelDialog
             initial={open.model === undefined ? newModel() : providers[open.provider].models[open.model]}
-            providerType={providers[open.provider].type}
+            provider={providers[open.provider]}
             onSave={(model) => saveModel(open.provider, open.model, model)}
             onClose={close}
           />
@@ -184,14 +200,17 @@ function Editor({ initial }: { initial: ConfigResponse }) {
           <ProviderCard
             key={provider.id}
             provider={provider}
-            status={config.status}
+            breakers={breakers}
             onEdit={() => setOpen({ kind: 'provider', provider: at })}
             onRemove={() => setOpen({ kind: 'remove-provider', provider: at })}
             onAddModel={() => setOpen({ kind: 'model', provider: at })}
             onEditModel={(model) => setOpen({ kind: 'model', provider: at, model })}
             onRemoveModel={(model) => setOpen({ kind: 'remove-model', provider: at, model })}
-            onImport={(names) =>
-              saveProviders(put(providers, at, { ...provider, models: addModels(provider.models, names) }))
+            onImport={(names, known) =>
+              saveProviders(put(providers, at, { ...provider, models: addModels(provider.models, names, known) }))
+            }
+            onFill={(known) =>
+              saveProviders(put(providers, at, { ...provider, models: fillDetails(provider.models, known) }))
             }
           />
         ))}
@@ -208,6 +227,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
           <ChainCard
             key={chain.name}
             chain={chain}
+            breakers={breakers}
             onEdit={() => setOpen({ kind: 'chain', chain: at })}
             onRemove={() => setOpen({ kind: 'remove-chain', chain: at })}
           />

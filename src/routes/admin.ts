@@ -2,11 +2,13 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import type { Db } from '../db'
 import { ConfigError } from '../config/loader'
-import { discoverySchema, documentSchema, StaleRevisionError, type ConfigStore } from '../config/store'
+import { discoverySchema, documentSchema, modelInfoSchema, StaleRevisionError, type ConfigStore } from '../config/store'
+import { CatalogError, lookUp, type ModelCatalog } from '../config/catalog'
 import { DiscoveryError, fetchModels } from '../config/discover'
 import { PROVIDERS } from '../config/types'
 import type { ModelRegistry } from '../registry/model-registry'
 import * as queries from '../usage/queries'
+import { priceHistory } from '../usage/cost'
 import logger from '../logger'
 
 const time = z.coerce.number().int().nonnegative().optional()
@@ -23,6 +25,8 @@ const requestsQuery = listQuery.extend({
   status: z.union([z.enum(['ok', 'failed']), z.coerce.number().int().min(100).max(599)]).optional(),
 })
 
+const breakerSchema = z.strictObject({ provider: z.string(), model: z.string() })
+
 const invalid = (reply: FastifyReply, errors: string[]) =>
   reply.code(400).send({ error: { message: 'Invalid request', errors } })
 
@@ -33,7 +37,13 @@ const issues = (error: z.ZodError) =>
     return `${path.replace(/^\./, '')}: ${i.message}`
   })
 
-export function registerAdminRoutes(app: FastifyInstance, db: Db, store: ConfigStore, registry: ModelRegistry) {
+export function registerAdminRoutes(
+  app: FastifyInstance,
+  db: Db,
+  store: ConfigStore,
+  registry: ModelRegistry,
+  catalog: ModelCatalog,
+) {
   const query =
     <T>(schema: z.ZodType<T>, handler: (value: T, params: any) => object) =>
     async (request: { query: unknown; params: unknown }, reply: FastifyReply) => {
@@ -65,6 +75,24 @@ export function registerAdminRoutes(app: FastifyInstance, db: Db, store: ConfigS
     status: registry.getStatus(),
   })
 
+  app.get(
+    '/api/requests',
+    query(requestsQuery, (q) => queries.requests(db, undefined, q, q, q.status)),
+  )
+  app.get('/api/requests/:id', async (request, reply) => {
+    const found = queries.request(db, Number((request.params as { id: string }).id))
+    if (!found) return reply.code(404).send({ error: { message: 'No such request', errors: [] } })
+    return found
+  })
+
+  app.get('/api/breakers', async () => ({ status: registry.getStatus() }))
+  app.post('/api/breakers/reset', async (request, reply) => {
+    const parsed = breakerSchema.safeParse(request.body)
+    if (!parsed.success) return invalid(reply, issues(parsed.error))
+    registry.resetBreaker(parsed.data.provider, parsed.data.model)
+    return { status: registry.getStatus() }
+  })
+
   app.get('/api/config', async () => current())
 
   // What `lrclaude` adds to Claude Code's /model menu. Claude models are already there.
@@ -73,14 +101,19 @@ export function registerAdminRoutes(app: FastifyInstance, db: Db, store: ConfigS
     const models = providers.flatMap((p) =>
       p.models.map((m) => ({ ...m, provider: p.name ?? p.type, ref: `${p.name ?? p.type}:${m.name}` })),
     )
-    const listed = routers.filter((r) => !r.name.startsWith('claude-'))
-    const chains = listed.map((r) => ({ model: r.name, label: r.name, description: `chain: ${r.targets.join(' → ')}` }))
-    // Every model, in a chain or not, so that one provider's copy can be picked over another's.
-    const alone = models.map((m) => ({ model: m.ref, label: `${m.name} · ${m.provider}`, description: m.provider }))
+    const own = routers.filter((r) => !r.name.startsWith('claude-'))
+    const chains = own.map((r) => ({ model: r.name, label: r.name, description: `chain: ${r.targets.join(' → ')}` }))
+    // Single models only when asked for: a long menu is hard to pick from.
+    const shown = models.filter((m) => m.listed)
+    const alone = shown.map((m) => ({ model: m.ref, label: `${m.name} · ${m.provider}`, description: m.provider }))
     // Several keys of one provider list the same model.
     const options = new Map([...chains, ...alone].map((option) => [option.model, option]))
     // Claude Code takes one window for all of these, so the smallest is the safe one.
-    const windows = models.flatMap((m) => (m.contextWindow ? [m.contextWindow] : []))
+    // Only what the menu can reach counts.
+    const chained = new Set(own.flatMap((r) => r.targets))
+    const windows = models.flatMap((m) =>
+      m.contextWindow && (m.listed || chained.has(m.ref)) ? [m.contextWindow] : [],
+    )
     return { options: [...options.values()], contextWindow: windows.length > 0 ? Math.min(...windows) : null }
   })
 
@@ -98,6 +131,22 @@ export function registerAdminRoutes(app: FastifyInstance, db: Db, store: ConfigS
     }
   })
 
+  app.post('/api/models/info', async (request, reply) => {
+    const parsed = modelInfoSchema.safeParse(request.body)
+    if (!parsed.success) return invalid(reply, issues(parsed.error))
+    try {
+      const listed = await catalog.read()
+      const found = parsed.data.names.flatMap((name) => {
+        const info = lookUp(listed, parsed.data, name)
+        return info ? [[name, info] as const] : []
+      })
+      return { info: Object.fromEntries(found) }
+    } catch (err) {
+      if (!(err instanceof CatalogError)) throw err
+      return reply.code(502).send({ error: { message: err.message, errors: [err.message] } })
+    }
+  })
+
   app.put('/api/config', async (request, reply) => {
     const parsed = documentSchema.safeParse(request.body)
     if (!parsed.success) return invalid(reply, issues(parsed.error))
@@ -111,6 +160,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: Db, store: ConfigS
       throw err
     }
     registry.load(store.toConfig())
+    void priceHistory(db, registry).catch((err) => logger.warn({ error: err.message }, 'Could not price past requests'))
     logger.info('Configuration changed from the dashboard')
     return current()
   })

@@ -6,8 +6,11 @@ import { needsKeyAgain } from '@/lib/destination'
 import { referenceOf } from '@/lib/draft'
 import type { ConfigProvider } from '@/lib/types'
 import { Field } from './field'
+import { HeaderFields } from './header-fields'
 
 const BASE_URL_TYPES = new Set(['openai', 'anthropic-compatible'])
+/** Their requests are passed on as they are, rather than rebuilt. */
+const PASSTHROUGH_TYPES = new Set(['anthropic', 'anthropic-compatible'])
 
 export function ProviderDialog({
   initial,
@@ -45,6 +48,7 @@ export function ProviderDialog({
               type,
               baseUrl: BASE_URL_TYPES.has(type) ? provider.baseUrl : null,
               auth: type === 'anthropic-compatible' ? provider.auth : null,
+              forwardClientHeaders: PASSTHROUGH_TYPES.has(type) && provider.forwardClientHeaders,
               models:
                 type === 'openai' ? provider.models : provider.models.map((m) => ({ ...m, reasoningEffort: null })),
             })
@@ -80,6 +84,38 @@ export function ProviderDialog({
           />
         </div>
       )}
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-0.5 accent-primary"
+          checked={provider.marketPricing}
+          onChange={(e) => set({ marketPricing: e.target.checked })}
+        />
+        <span className="flex flex-col gap-0.5">
+          <span className="font-medium">Price at market rates</span>
+          <span className="text-xs text-muted-foreground">
+            For free tiers such as NVIDIA's: estimate costs at what the model's maker charges, or other hosts if the
+            maker lists nothing. A price set on a model still wins.
+          </span>
+        </span>
+      </label>
+      {PASSTHROUGH_TYPES.has(provider.type) && (
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-primary"
+            checked={provider.forwardClientHeaders}
+            onChange={(e) => set({ forwardClientHeaders: e.target.checked })}
+          />
+          <span className="flex flex-col gap-0.5">
+            <span className="font-medium">Forward client headers</span>
+            <span className="text-xs text-muted-foreground">
+              Tells this provider which app is calling, such as Claude Code and its session ID. Logins and your gateway
+              key are never sent.
+            </span>
+          </span>
+        </label>
+      )}
       {rekey && <p className="text-sm text-destructive">This sends requests to another host, so enter its key.</p>}
       <Field
         label={existing ? 'Replace key' : 'API key'}
@@ -89,6 +125,7 @@ export function ProviderDialog({
         placeholder={existing && !rekey ? 'Leave empty to keep' : 'Key or ${NAME_API_KEY}'}
         onChange={(e) => set({ apiKey: e.target.value })}
       />
+      <HeaderFields headers={provider.headers} onChange={(headers) => set({ headers })} />
     </FormDialog>
   )
 }

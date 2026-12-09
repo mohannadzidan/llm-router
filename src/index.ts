@@ -6,6 +6,8 @@ import { ConfigStore } from './config/store'
 import { databaseRecorder } from './usage/recorder'
 import { ModelRegistry } from './registry/model-registry'
 import { buildApp } from './app'
+import { CATALOG_URL, ModelCatalog } from './config/catalog'
+import { priceHistory } from './usage/cost'
 import { resolveGatewayKey } from './gateway-key'
 import logger from './logger'
 
@@ -34,7 +36,9 @@ async function main() {
   const firstOutputMs = positiveNumber(process.env.FIRST_OUTPUT_TIMEOUT_MS)
   const requestMs = positiveNumber(process.env.REQUEST_TIMEOUT_MS)
   const registry = new ModelRegistry(config)
+  const catalog = new ModelCatalog(CATALOG_URL, path.join(dataDir, 'models-catalog.json'))
   const app = buildApp(registry, {
+    catalog,
     gatewayKey,
     usage: databaseRecorder(db),
     admin: { db, store },
@@ -47,6 +51,8 @@ async function main() {
   try {
     await app.listen({ port, host })
     logger.info(`LLM Router listening on ${host}:${port}`)
+    // Not awaited: the catalog may be slow, and nothing depends on it to serve.
+    priceHistory(db, registry).catch((err) => logger.warn({ error: err.message }, 'Could not price past requests'))
   } catch (err) {
     logger.error(err, 'Failed to start server')
     process.exit(1)

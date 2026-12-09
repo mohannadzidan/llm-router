@@ -23,6 +23,7 @@ export interface PassthroughValue {
 }
 
 export interface PassthroughContext {
+  fetch?: typeof fetch
   anthropicUrl: string
   signal?: AbortSignal
   timeouts: Timeouts
@@ -64,6 +65,16 @@ const SSE_ERROR_STATUS: Record<string, number> = {
   overloaded_error: 529,
 }
 
+/**
+ * What says who is calling. An allow list, so that nothing which carries a login or the
+ * router's key can slip through to another platform.
+ */
+const IDENTIFYING =
+  /^(user-agent|x-app|x-stainless-[a-z-]+|x-claude-code-session-id|anthropic-dangerous-direct-browser-access)$/
+
+/** The request path brings its own `/v1`, so one typed at the end of the address is dropped. */
+export const anthropicRoot = (baseUrl: string) => baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')
+
 function outgoingHeaders(model: Model, incoming: IncomingHttpHeaders): Record<string, string> {
   const headers: Record<string, string> = {}
 
@@ -76,6 +87,12 @@ function outgoingHeaders(model: Model, incoming: IncomingHttpHeaders): Record<st
     for (const name of ['content-type', 'accept', 'anthropic-version']) {
       if (incoming[name] !== undefined) headers[name] = String(incoming[name])
     }
+    // Only what the client itself sent: nothing is made up or changed.
+    if (model.forwardClientHeaders) {
+      for (const [name, value] of Object.entries(incoming)) {
+        if (value !== undefined && IDENTIFYING.test(name)) headers[name] = String(value)
+      }
+    }
     const betas = String(incoming['anthropic-beta'] ?? '')
       .split(',')
       .map((b) => b.trim())
@@ -86,6 +103,9 @@ function outgoingHeaders(model: Model, incoming: IncomingHttpHeaders): Record<st
     if (auth === 'x-api-key') headers['x-api-key'] = model.apiKey
     else headers.authorization = `Bearer ${model.apiKey}`
   }
+
+  // The provider's configured headers have the last word.
+  for (const [name, value] of Object.entries(model.headers ?? {})) headers[name.toLowerCase()] = value
 
   headers['accept-encoding'] = 'identity'
   return headers
@@ -125,7 +145,7 @@ export async function callPassthrough(
 ): Promise<Attempt<PassthroughValue>> {
   const stream = request.body.stream === true
   const limit = deadline(context.signal, stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs)
-  const base = model.provider === 'anthropic-compatible' ? model.baseUrl! : context.anthropicUrl
+  const base = model.provider === 'anthropic-compatible' ? anthropicRoot(model.baseUrl!) : context.anthropicUrl
   // Untouched unless the name differs: Anthropic's prompt cache depends on identical bytes.
   const body =
     model.upstreamModel === request.body.model
@@ -134,7 +154,7 @@ export async function callPassthrough(
 
   let streaming = false
   try {
-    const response = await fetch(base.replace(/\/+$/, '') + request.url, {
+    const response = await (context.fetch ?? fetch)(base.replace(/\/+$/, '') + request.url, {
       method: 'POST',
       headers: outgoingHeaders(model, request.headers),
       body: new Uint8Array(body),
@@ -146,7 +166,8 @@ export async function callPassthrough(
 
     // A mistyped base URL often reaches the provider's website, which says 200 to anything.
     if (response.ok && response.headers.get('content-type')?.startsWith('text/html')) {
-      await response.body?.cancel()
+      // Read, not discarded: the start of the page is worth having on record.
+      await response.arrayBuffer()
       const message = 'Provider sent a web page, not an answer. Check its base URL.'
       return { ok: false, failure: { kind: 'transient', status: 502, message } }
     }

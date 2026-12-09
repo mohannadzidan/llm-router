@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import type { Model, ModelRegistry } from '../registry/model-registry'
+import { hiddenFor, type Model, type ModelRegistry } from '../registry/model-registry'
 import {
   callPassthrough,
   type IncomingRequest,
@@ -138,20 +138,25 @@ export function registerMessagesRoute(
         // Counting tokens uses none, so it is not a request worth listing.
         const track = counting
           ? NO_TRACKING
-          : usage.start({
-              api: 'anthropic',
-              sessionId: sessionIdOf(request.headers),
-              requestedModel: body.model,
-              provider: model.name,
-              model: model.model,
-            })
+          : usage.start(
+              {
+                api: 'anthropic',
+                sessionId: sessionIdOf(request.headers),
+                requestedModel: body.model,
+                provider: model.name,
+                model: model.model,
+                price: registry.priceOf(model),
+              },
+              hiddenFor(model),
+            )
         tracker = track
         const context: PassthroughContext = {
           ...settings,
           signal,
+          fetch: track.fetch,
           onUsage: track.tokens,
           onStreamEnd: (failure) => {
-            track.end(failure?.status ?? 200)
+            track.end(failure?.status ?? 200, failure?.message)
             if (!failure) health.success(model)
             else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
             else health.failure(model, failure.kind, failure.retryAfterMs)
@@ -160,7 +165,7 @@ export function registerMessagesRoute(
         const attempt = await (PASSTHROUGH.has(model.provider)
           ? callPassthrough(model, incoming, context)
           : callTranslated(model, body.model, options!, body.stream === true, context))
-        if (!attempt.ok) track.end(attempt.failure.status)
+        if (!attempt.ok) track.end(attempt.failure.status, attempt.failure.message)
         return attempt
       },
       // With nothing to fall back to, let the provider answer for itself.

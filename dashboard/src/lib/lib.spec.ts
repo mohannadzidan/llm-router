@@ -1,14 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { addModels, move, newProvider, reconcileChains, targetOptions, toDocument } from './draft'
+import { formatCountdown } from './format'
+import { addModels, move, newProvider, reconcileChains, shortName, targetOptions, toDocument } from './draft'
 import { cacheHitRate, fillBuckets, parsePeriod, rangeQuery, resolvePeriod } from './range'
 
-const model = { name: ' m ', upstreamName: '', maxOutputTokens: null, reasoningEffort: null, contextWindow: null }
+const model = {
+  name: ' m ',
+  upstreamName: '',
+  maxOutputTokens: null,
+  reasoningEffort: null,
+  contextWindow: null,
+  price: null,
+  listed: false,
+}
 const provider = {
   id: 1,
   type: 'openai',
   name: 'nv',
   baseUrl: '',
   auth: null,
+  forwardClientHeaders: false,
+  marketPricing: false,
+  headers: [],
   models: [model],
   keyPreview: 'abc',
   apiKey: '  ',
@@ -23,7 +35,20 @@ describe('toDocument', () => {
       name: 'nv',
       baseUrl: null,
       auth: null,
-      models: [{ name: 'm', upstreamName: null, maxOutputTokens: null, reasoningEffort: null, contextWindow: null }],
+      forwardClientHeaders: false,
+      marketPricing: false,
+      headers: [],
+      models: [
+        {
+          name: 'm',
+          upstreamName: null,
+          maxOutputTokens: null,
+          reasoningEffort: null,
+          contextWindow: null,
+          price: null,
+          listed: false,
+        },
+      ],
     })
   })
 
@@ -40,6 +65,8 @@ describe('reconcileChains', () => {
     maxOutputTokens: null,
     reasoningEffort: null,
     contextWindow: null,
+    price: null,
+    listed: false,
   })
   const providers = [{ ...newProvider(), name: 'new', models: [entry('a')] }]
   const chains = [
@@ -56,9 +83,38 @@ describe('reconcileChains', () => {
 
 describe('addModels', () => {
   it('drops empty rows and skips what is already there', () => {
-    const empty = { name: '', upstreamName: null, maxOutputTokens: null, reasoningEffort: null, contextWindow: null }
+    const empty = {
+      name: '',
+      upstreamName: null,
+      maxOutputTokens: null,
+      reasoningEffort: null,
+      contextWindow: null,
+      price: null,
+      listed: false,
+    }
     const alias = { ...empty, name: 'short', upstreamName: 'org/long' }
     expect(addModels([empty, alias], ['org/long', 'new']).map((m) => m.name)).toEqual(['short', 'new'])
+  })
+})
+
+describe('shortName', () => {
+  const none = new Set<string>()
+
+  it("prefers the catalog's name, written as an ID", () => {
+    expect(shortName('claude-opus-4-5-20251101', 'Claude Opus 4.5 (latest)', none)).toBe('claude-opus-4.5')
+    expect(shortName('z-ai/glm-5.3-flash', 'Z.ai: GLM-5.3-Flash', none)).toBe('glm-5.3-flash')
+  })
+
+  it('otherwise shortens the ID, keeping a variant', () => {
+    expect(shortName('org/Some_Model-2.1-2026-01-31:free', null, none)).toBe('some-model-2.1-free')
+  })
+
+  it('keeps the full ID when the short name is taken', () => {
+    expect(shortName('b/llama', null, new Set(['llama']))).toBe('b/llama')
+    expect(addModels([], ['a/llama', 'b/llama']).map((m) => [m.name, m.upstreamName])).toEqual([
+      ['llama', 'a/llama'],
+      ['b/llama', null],
+    ])
   })
 })
 
@@ -73,8 +129,14 @@ describe('chains', () => {
   })
 })
 
+describe('formatCountdown', () => {
+  it('counts down to the second', () => {
+    expect([900, 45_000, 125_000, 3_600_000].map(formatCountdown)).toEqual(['1s', '45s', '2m 05s', '1h 00m 00s'])
+  })
+})
+
 describe('time ranges', () => {
-  const zero = { requests: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  const zero = { requests: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, unpriced: 0 }
 
   it('fills quiet periods up to now', () => {
     const filled = fillBuckets([{ ...zero, start: 30, input: 1 }], 10, 5, 55)

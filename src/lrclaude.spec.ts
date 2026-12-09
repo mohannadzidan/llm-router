@@ -66,11 +66,7 @@ describe('lrclaude', () => {
     expect(env.ANTHROPIC_CUSTOM_HEADERS).toBe(`x-gateway-key: ${key}`)
     expect(env.ANTHROPIC_API_KEY).toBeUndefined()
     expect(args[0]).toBe('--settings')
-    expect(JSON.parse(args[1]).modelPicker.options.map((o: { model: string }) => o.model)).toEqual([
-      'inkling',
-      'nv:chained',
-      'nv:alone',
-    ])
+    expect(JSON.parse(args[1]).modelPicker.options.map((o: { model: string }) => o.model)).toEqual(['inkling'])
     // No window was set, so Claude Code is left to its own.
     expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined()
     expect(args[1]).not.toContain(key)
@@ -89,13 +85,19 @@ describe('lrclaude', () => {
       baseUrl: p.baseUrl,
       models: [
         { name: 'chained', contextWindow: 200_000 },
-        { name: 'alone', contextWindow: 128_000 },
+        { name: 'alone', contextWindow: 128_000, listed: true },
+        // Neither in a chain nor shown, so its window does not matter.
+        { name: 'hidden', contextWindow: 1_000 },
       ],
     }))
     await fetch(`${url}/api/config`, { method: 'PUT', headers, body: JSON.stringify({ revision, providers, routers }) })
 
     const started = JSON.parse((await run([])).stdout)
     expect(started.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('128000')
+    expect(JSON.parse(started.args[1]).modelPicker.options.map((o: { model: string }) => o.model)).toEqual([
+      'inkling',
+      'nv:alone',
+    ])
     // The viewer's own setting wins.
     const own = JSON.parse((await run([], { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '5' })).stdout)
     expect(own.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('5')

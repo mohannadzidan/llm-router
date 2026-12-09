@@ -4,8 +4,9 @@ import { openDatabase } from './db'
 import { usage } from './db/schema'
 import { ModelRegistry } from './registry/model-registry'
 import { databaseRecorder } from './usage/recorder'
+import { fillCosts, priceHistory } from './usage/cost'
 import * as queries from './usage/queries'
-import { KEY } from './testing/app'
+import { KEY, makeApp } from './testing/app'
 import { failure, startFakeProvider, type Behavior, type FakeProvider } from './testing/fake-provider'
 import type { Config } from './config/types'
 
@@ -137,6 +138,61 @@ describe('recorded usage', () => {
   })
 })
 
+describe('request details', () => {
+  const KEY_VALUE = 'sk-provider-key-value'
+
+  async function record(behavior: Behavior) {
+    const fake = await startFakeProvider(() => behavior)
+    fakes.push(fake)
+    const db = openDatabase(':memory:')
+    const { app } = makeApp(
+      [
+        {
+          provider: 'anthropic-compatible',
+          name: 'other',
+          api_key: KEY_VALUE,
+          base_url: fake.url,
+          models: ['m'],
+          headers: { 'X-Team': 'team-secret-value', 'X-Title': 'router' },
+        },
+      ],
+      [{ name: 'm', models: ['other:m'] }],
+      { usage: databaseRecorder(db) },
+    )
+    await app.inject({
+      method: 'POST',
+      url: '/v1/messages',
+      headers: { 'x-gateway-key': KEY, 'content-type': 'application/json' },
+      payload: { model: 'm', messages: [{ role: 'user', content: 'x'.repeat(3000) }] },
+    })
+    const [row] = queries.requests(db, undefined, {}, { limit: 1, offset: 0 }).requests
+    return { ...queries.request(db, row.id)!, stored: JSON.stringify(queries.request(db, row.id)) }
+  }
+
+  it('keeps a failure with its bodies cut short and secrets masked', async () => {
+    const { details, stored } = await record({
+      kind: 'json',
+      status: 404,
+      body: { error: { message: `no such model for ${KEY_VALUE} ${'y'.repeat(3000)}` } },
+      headers: { 'set-cookie': 'session=abcdef123456', 'x-ratelimit-remaining-tokens': '10' },
+    })
+    expect(details).toMatchObject({ method: 'POST', responseStatus: 404 })
+    expect(details!.url).toContain('/v1/messages')
+    expect(details!.requestHeaders).toMatchObject({ authorization: '[hidden]', 'x-team': '[hidden]' })
+    expect(details!.responseHeaders).toMatchObject({ 'set-cookie': '[hidden]', 'x-ratelimit-remaining-tokens': '10' })
+    expect(details!.requestBody).toHaveLength(1000)
+    expect(details!.responseBody).toHaveLength(1000)
+    expect(details!.responseBody).toContain('no such model for [hidden]')
+    expect(stored).not.toMatch(/sk-provider|team-secret|abcdef123456/)
+  })
+
+  it('keeps no body of a request that worked', async () => {
+    const { details } = await record({ kind: 'json', body: { type: 'message', content: 'private answer' } })
+    expect(details!.requestHeaders.authorization).toBe('[hidden]')
+    expect(details).toMatchObject({ responseStatus: 200, requestBody: null, responseBody: null, error: null })
+  })
+})
+
 describe('usage queries', () => {
   const HOUR = 3_600_000
   const START = 20_000 * 24 * HOUR
@@ -197,5 +253,78 @@ describe('usage queries', () => {
     const db = seeded()
     expect(queries.summary(db, { from: START + 2 * HOUR, to: START + 31 * HOUR }, 'day', 0).totals.input).toBe(60)
     expect(queries.summary(db, {}, 'day', -120).timeline[0].start - START).toBe(-22 * HOUR)
+  })
+})
+
+describe('priceHistory', () => {
+  it('prices requests recorded under an ID or a name since removed, and zeroes empty ones', async () => {
+    const db = openDatabase(':memory:')
+    const record = (model: string, input: number) => {
+      const tracker = databaseRecorder(db).start({
+        api: 'openai',
+        sessionId: 's',
+        requestedModel: 'r',
+        provider: 'p',
+        model,
+      })
+      tracker.tokens({ input })
+      tracker.end(200)
+    }
+    record('org/long-id', 1_000_000)
+    record('removed', 0)
+    const registry = new ModelRegistry({
+      providers: [
+        {
+          provider: 'openai',
+          name: 'p',
+          api_key: 'k',
+          models: ['short'],
+          model_map: { short: 'org/long-id' },
+          model_settings: { short: { price: { input: 3, output: 1 } } },
+        },
+      ],
+      routers: [],
+    })
+    await priceHistory(db, registry)
+    expect(queries.session(db, 's', {}).totals).toMatchObject({ cost: 3, unpriced: 0 })
+    expect(
+      db
+        .select()
+        .from(usage)
+        .all()
+        .map((r) => r.costUsd),
+    ).toEqual([3, 0])
+  })
+})
+
+describe('cost', () => {
+  const price = { input: 2, output: 10, cacheRead: 0.5 }
+  const record = (db: ReturnType<typeof openDatabase>, withPrice: boolean) => {
+    const tracker = databaseRecorder(db).start({
+      api: 'openai',
+      sessionId: 's',
+      requestedModel: 'r',
+      provider: 'p',
+      model: 'm',
+      ...(withPrice && { price }),
+    })
+    // Cache writes have no price of their own here, so count as input.
+    tracker.tokens({ input: 1000, output: 100, cacheRead: 4000, cacheWrite: 500 })
+    tracker.end(200)
+  }
+
+  it('estimates each request, and says how many have no price', () => {
+    const db = openDatabase(':memory:')
+    record(db, true)
+    record(db, false)
+    expect(queries.session(db, 's', {}).totals).toMatchObject({ cost: 0.006, unpriced: 1 })
+  })
+
+  it('prices earlier requests once, never repricing them', () => {
+    const db = openDatabase(':memory:')
+    record(db, false)
+    fillCosts(db, 'p', 'm', price)
+    fillCosts(db, 'p', 'm', { input: 100, output: 100 })
+    expect(queries.session(db, 's', {}).totals).toMatchObject({ cost: 0.006, unpriced: 0 })
   })
 })

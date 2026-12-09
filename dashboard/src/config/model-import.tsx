@@ -12,8 +12,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
+import { filledHeaders, type Known } from '@/lib/draft'
 import type { ConfigProvider } from '@/lib/types'
 import { handleAuthError } from '@/lib/use-api'
+import { fetchModelInfo } from './model-info'
 
 type Fetched = { models?: string[]; error?: string }
 
@@ -22,7 +24,7 @@ export function ModelImport({
   onImport,
 }: {
   provider: ConfigProvider
-  onImport: (names: string[]) => Promise<Outcome>
+  onImport: (names: string[], known: Known) => Promise<Outcome>
 }) {
   const [errors, setErrors] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
@@ -52,6 +54,7 @@ export function ModelImport({
             baseUrl: provider.baseUrl?.trim() || null,
             auth: provider.auth,
             apiKey: provider.apiKey?.trim() || null,
+            headers: filledHeaders(provider.headers),
           },
         }),
       )
@@ -143,7 +146,10 @@ export function ModelImport({
               disabled={chosen.size === 0 || saving}
               onClick={async () => {
                 setSaving(true)
-                const failed = await onImport([...chosen])
+                const names = [...chosen]
+                // A catalog that cannot be read is no reason to refuse the import.
+                const info = await fetchModelInfo(provider, names).catch(() => ({}))
+                const failed = await onImport(names, info)
                 setSaving(false)
                 if (failed) setErrors(failed)
                 else setOpen(false)

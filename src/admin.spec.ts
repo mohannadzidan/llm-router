@@ -193,6 +193,35 @@ describe('configuration', () => {
     expect((await call('PUT', '/api/config', next)).statusCode).toBe(200)
   })
 
+  it('sends configured headers to the provider and keeps them encrypted', async () => {
+    const fake = await start(() => chatCompletion('ok'))
+    const { chat, call, document, dir } = setup(yamlFor(fake.url))
+    const next = await document()
+    next.providers[0].headers = [{ name: 'X-Team-Token', value: 'secret-header-value' }]
+    expect((await call('PUT', '/api/config', next)).statusCode).toBe(200)
+
+    await chat()
+    expect(fake.seen.at(-1)!.headers['x-team-token']).toBe('secret-header-value')
+    expect((await document()).providers[0].headers).toEqual(next.providers[0].headers)
+    const files = fs.readdirSync(path.join(dir, 'data'))
+    const stored = files.map((f) => fs.readFileSync(path.join(dir, 'data', f), 'latin1')).join('')
+    expect(stored).not.toContain('secret-header-value')
+  })
+
+  it('rejects a header the router owns, or a value on two lines, without quoting it', async () => {
+    const { call, document } = setup(yamlFor('http://127.0.0.1:1'))
+    for (const header of [
+      { name: 'Host', value: 'secret-value' },
+      { name: 'X-A', value: 'secret-value\nX-B: 1' },
+    ]) {
+      const next = await document()
+      next.providers[0].headers = [header]
+      const res = await call('PUT', '/api/config', next)
+      expect(res.statusCode).toBe(400)
+      expect(res.body).not.toContain('secret-value')
+    }
+  })
+
   it('says which field is wrong', async () => {
     const { call, document } = setup(yamlFor('http://127.0.0.1:1'))
     const next = await document()
@@ -206,6 +235,20 @@ describe('configuration', () => {
     const stale = await document()
     await call('PUT', '/api/config', stale)
     expect((await call('PUT', '/api/config', stale)).statusCode).toBe(409)
+  })
+
+  it('lists paused models and resumes one on request', async () => {
+    const fake = await start(() => failure(404))
+    const { chat, call } = setup(yamlFor(fake.url))
+    const paused = async () => (await call('GET', '/api/breakers')).json().status
+
+    await chat()
+    const [first] = await paused()
+    expect(first.retryInMs).toBeGreaterThan(0)
+
+    const res = await call('POST', '/api/breakers/reset', { provider: first.provider, model: first.model })
+    expect(res.statusCode).toBe(200)
+    expect(await paused()).toEqual([])
   })
 
   it('keeps breaker state for unchanged targets', async () => {
