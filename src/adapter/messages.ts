@@ -32,6 +32,14 @@ function buildToolCallIdMap(messages: OpenAIMessage[]): Map<string, string> {
   return map
 }
 
+/** For roles whose content is text only: joins OpenAI's array form into a string. */
+function textOf(content: OpenAIMessage['content']): string {
+  if (!Array.isArray(content)) return content ?? ''
+  return content.map((part) => part.text ?? '').join('')
+}
+
+export class BadRequestError extends Error {}
+
 export function convertMessages(openaiMessages: unknown[]): ModelMessage[] {
   const msgs = openaiMessages as OpenAIMessage[]
   const toolNameMap = buildToolCallIdMap(msgs)
@@ -39,7 +47,7 @@ export function convertMessages(openaiMessages: unknown[]): ModelMessage[] {
 
   for (const msg of msgs) {
     if (msg.role === 'system') {
-      result.push({ role: 'system', content: (msg.content as string) ?? '' })
+      result.push({ role: 'system', content: textOf(msg.content) })
       continue
     }
 
@@ -47,7 +55,7 @@ export function convertMessages(openaiMessages: unknown[]): ModelMessage[] {
       if (typeof msg.content === 'string' || msg.content == null) {
         result.push({ role: 'user', content: msg.content ?? '' })
       } else {
-        const parts = (msg.content as OpenAIContentPart[]).map(p => {
+        const parts = (msg.content as OpenAIContentPart[]).map((p) => {
           if (p.type === 'image_url' && p.image_url) {
             return { type: 'image' as const, image: new URL(p.image_url.url) }
           }
@@ -60,15 +68,20 @@ export function convertMessages(openaiMessages: unknown[]): ModelMessage[] {
 
     if (msg.role === 'assistant') {
       if (!msg.tool_calls || msg.tool_calls.length === 0) {
-        result.push({ role: 'assistant', content: (msg.content as string) ?? '' } as AssistantModelMessage)
+        result.push({ role: 'assistant', content: textOf(msg.content) } as AssistantModelMessage)
       } else {
-        const toolCallParts: ToolCallPart[] = msg.tool_calls.map(tc => {
+        const toolCallParts: ToolCallPart[] = msg.tool_calls.map((tc) => {
           let input: unknown
-          try { input = JSON.parse(tc.function.arguments) } catch { input = {} }
+          try {
+            input = JSON.parse(tc.function.arguments || '{}')
+          } catch {
+            throw new BadRequestError(`Tool call "${tc.id}" has arguments that are not valid JSON`)
+          }
           return { type: 'tool-call' as const, toolCallId: tc.id, toolName: tc.function.name, input }
         })
-        const content: AssistantModelMessage['content'] = msg.content
-          ? [{ type: 'text' as const, text: msg.content as string }, ...toolCallParts]
+        const text = textOf(msg.content)
+        const content: AssistantModelMessage['content'] = text
+          ? [{ type: 'text' as const, text }, ...toolCallParts]
           : toolCallParts
         result.push({ role: 'assistant', content } as AssistantModelMessage)
       }
@@ -81,12 +94,14 @@ export function convertMessages(openaiMessages: unknown[]): ModelMessage[] {
       const rawContent = msg.content ?? ''
       result.push({
         role: 'tool',
-        content: [{
-          type: 'tool-result',
-          toolCallId,
-          toolName,
-          output: { type: 'text', value: typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent) },
-        }],
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId,
+            toolName,
+            output: { type: 'text', value: typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent) },
+          },
+        ],
       })
       continue
     }

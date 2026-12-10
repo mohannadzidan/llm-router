@@ -1,0 +1,1 @@
+ALTER TABLE `providers` ADD `forward_client_headers` integer DEFAULT false NOT NULL;

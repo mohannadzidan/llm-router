@@ -1,0 +1,1 @@
+ALTER TABLE `providers` ADD `market_pricing` integer DEFAULT false NOT NULL;

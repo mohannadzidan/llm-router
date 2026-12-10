@@ -1,67 +1,195 @@
-import type { Config } from '../config/types'
+import { subscriptionOf } from '../subscriptions'
+import { lookUp, marketPrice, type ModelCatalog } from '../config/catalog'
+import type { Price, Config, ProviderName } from '../config/types'
+import { CircuitBreaker } from '../health/circuit-breaker'
 
 export interface Model {
-  provider: string
+  /** Prefix used by router references; the provider name unless overridden. */
+  name: string
+  provider: ProviderName
+  /** Name used in router references. */
   model: string
+  /** Name sent to the provider. */
+  upstreamModel: string
   apiKey: string
   baseUrl?: string
-  failureCount: number
-  throttledUntil: number | null
+  auth?: 'bearer' | 'x-api-key'
+  forwardClientHeaders?: boolean
+  marketPricing?: boolean
+  headers?: Record<string, string>
+  maxOutputTokens?: number
+  reasoningEffort?: string
 }
 
-export class ModelRegistry {
-  private readonly routerMap: Map<string, Model[]> = new Map()
+/** What must not be recorded from an exchange with this target. */
+export const hiddenFor = ({ apiKey, headers = {} }: Model) => ({
+  secrets: [apiKey, ...Object.values(headers)],
+  headers: Object.keys(headers),
+})
 
-  constructor(config: Config) {
+const COVERED: Price = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+
+export class ModelRegistry {
+  private routerMap: Map<string, Model[]> = new Map()
+  private instances: Map<string, Model> = new Map()
+  private byReference: Map<string, Model[]> = new Map()
+  /** Where unset prices come from. */
+  catalog?: ModelCatalog
+  private listed: string[] = []
+  private prices = new Map<string, Price>()
+  /** Subscriptions whose use is to be priced as if it were paid for. */
+  private estimated = new Set<string>()
+  private readonly subscriptionModels: Map<string, Model> = new Map()
+
+  constructor(
+    config: Config,
+    readonly health: CircuitBreaker<Model> = new CircuitBreaker<Model>(),
+  ) {
+    this.load(config)
+  }
+
+  /**
+   * Replaces the configuration. Unchanged targets keep their identity, and so their
+   * breaker state; requests already running keep the targets they started with.
+   */
+  load(config: Config): void {
+    const previous = this.instances
+    const next: Map<string, Model> = new Map()
+    const routerMap: Map<string, Model[]> = new Map()
     const modelInstances: Map<string, Model[]> = new Map()
 
     for (const entry of config.providers) {
+      const name = entry.name ?? entry.provider
       for (const modelId of entry.models) {
-        const key = `${entry.provider}:${modelId}`
-        const instance: Model = {
+        const key = `${name}:${modelId}`
+        const settings = entry.model_settings?.[modelId]
+        const built: Model = {
+          name,
           provider: entry.provider,
           model: modelId,
-          apiKey: entry.api_key,
+          upstreamModel: entry.model_map?.[modelId] ?? modelId,
+          apiKey: entry.api_key ?? '',
           baseUrl: entry.base_url,
-          failureCount: 0,
-          throttledUntil: null,
+          auth: entry.auth,
+          forwardClientHeaders: entry.forward_client_headers,
+          marketPricing: entry.market_pricing,
+          headers: entry.headers,
+          maxOutputTokens: settings?.max_output_tokens ?? entry.max_output_tokens,
+          reasoningEffort: settings?.reasoning_effort ?? entry.reasoning_effort,
         }
+        const identity = JSON.stringify(built)
+        const instance = previous.get(identity) ?? built
+        next.set(identity, instance)
         if (!modelInstances.has(key)) modelInstances.set(key, [])
         modelInstances.get(key)!.push(instance)
       }
     }
 
     for (const router of config.routers) {
-      const models: Model[] = []
-      for (const ref of router.models) {
-        const instances = modelInstances.get(ref) ?? []
-        models.push(...instances)
-      }
-      this.routerMap.set(router.name, models)
+      const models = router.models.flatMap((ref) => {
+        const [prefix, ...rest] = ref.split(':')
+        const configured = modelInstances.get(ref)
+        if (configured) return configured
+        return subscriptionOf(prefix) ? [this.unconfigured(prefix, rest.join(':'))] : []
+      })
+      routerMap.set(router.name, models)
     }
+
+    this.byReference = modelInstances
+    this.estimated = new Set(config.providers.filter((p) => p.market_pricing).map((p) => p.provider))
+    this.prices = new Map(
+      config.providers.flatMap((entry) =>
+        entry.models.flatMap((id) => {
+          const price = entry.model_settings?.[id]?.price
+          return price ? [[`${entry.name ?? entry.provider}:${id}`, price] as const] : []
+        }),
+      ),
+    )
+    this.listed = config.providers.flatMap((entry) =>
+      entry.models
+        .filter((id) => entry.model_settings?.[id]?.listed)
+        .map((id) => `${entry.name ?? entry.provider}:${id}`),
+    )
+
+    this.instances = next
+    this.routerMap = routerMap
+  }
+
+  /** The target using the caller's own login: the configured one for this model, if any. */
+  subscription(type: string, model: string): Model {
+    const configured = [...this.byReference.values()]
+      .map((keys) => keys[0])
+      .find((m) => m.provider === type && (m.upstreamModel === model || m.model === model))
+    return configured ?? this.unconfigured(type, model)
+  }
+
+  private unconfigured(type: string, model: string): Model {
+    const key = `${type}:${model}`
+    let instance = this.subscriptionModels.get(key)
+    if (!instance) {
+      const provider = type as ProviderName
+      instance = { name: type, provider, model, upstreamModel: model, apiKey: '' }
+      this.subscriptionModels.set(key, instance)
+    }
+    return instance
+  }
+
+  /** Targets whose breaker is currently open. */
+  getStatus() {
+    return this.targets()
+      .map((m) => ({ provider: m.name, model: m.model, retryInMs: this.health.remainingMs(m) }))
+      .filter((m) => m.retryInMs > 0)
+  }
+
+  /** Closes the breakers of a model, for every key it has. */
+  resetBreaker(provider: string, model: string): void {
+    for (const target of this.targets()) {
+      if (target.name === provider && target.model === model) this.health.reset(target)
+    }
+  }
+
+  private targets(): Model[] {
+    return [...this.instances.values(), ...this.subscriptionModels.values()]
   }
 
   getRouterNames(): string[] {
     return Array.from(this.routerMap.keys())
   }
 
+  /** The price set on the model, else the catalog's: the market's, if the provider asks for that. */
+  priceOf({ name, model, provider, baseUrl, upstreamModel, marketPricing }: Model): Price | undefined {
+    // A subscription's use costs nothing extra, unless asked what it would have.
+    if (subscriptionOf(provider) && !this.estimated.has(provider)) return COVERED
+    const set = this.prices.get(`${name}:${model}`)
+    if (set) return set
+    const catalog = this.catalog?.peek()
+    if (!catalog) return undefined
+    const market = marketPricing ? marketPrice(catalog, upstreamModel)?.price : undefined
+    return market ?? lookUp(catalog, { type: provider, baseUrl }, upstreamModel)?.price ?? undefined
+  }
+
+  /**
+   * The price for a past request, whose model may since have been renamed or removed. It was
+   * recorded under a name or, before short names, under the provider's ID.
+   */
+  priceForRecorded(provider: string, model: string): Price | undefined {
+    const known = [...this.byReference.values()].map((keys) => keys[0]).filter((m) => m.name === provider)
+    if (subscriptionOf(provider)) return this.priceOf(this.subscription(provider, model))
+    const target =
+      known.find((m) => m.model === model) ??
+      known.find((m) => m.upstreamModel === model) ??
+      // Gone from the configuration: ask the catalog about the recorded name itself.
+      (known[0] && { ...known[0], model, upstreamModel: model })
+    return target && this.priceOf(target)
+  }
+
+  /** What clients are offered: every chain, and the single models marked as listed. */
+  getListedModels(): string[] {
+    return [...new Set([...this.getRouterNames(), ...this.listed])]
+  }
+
+  /** A router's chain, or the keys of one model asked for as `provider:model`. */
   getModelsForRouter(routerName: string): Model[] {
-    return this.routerMap.get(routerName) ?? []
-  }
-
-  recordSuccess(model: Model): void {
-    model.failureCount = 0
-    model.throttledUntil = null
-  }
-
-  recordFailure(model: Model): void {
-    model.failureCount++
-    const backoffSecs = Math.min(60 * Math.pow(2, model.failureCount - 1), 600)
-    model.throttledUntil = Date.now() + backoffSecs * 1000
-  }
-
-  isThrottled(model: Model): boolean {
-    if (model.throttledUntil === null) return false
-    return Date.now() < model.throttledUntil
+    return this.routerMap.get(routerName) ?? this.byReference.get(routerName) ?? []
   }
 }

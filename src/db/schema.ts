@@ -1,0 +1,108 @@
+import { integer, real, sqliteTable, text, uniqueIndex, index } from 'drizzle-orm/sqlite-core'
+import type { Price } from '../config/types'
+
+export const providers = sqliteTable('providers', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  position: integer('position').notNull(),
+  type: text('type').notNull(),
+  /** Prefix for router references; null means the type. Several entries may share it, one per key. */
+  name: text('name'),
+  baseUrl: text('base_url'),
+  auth: text('auth'),
+  /** Passthrough providers only: tell them which client is calling. */
+  forwardClientHeaders: integer('forward_client_headers', { mode: 'boolean' }).notNull().default(false),
+  /** Estimate costs at what a model costs where it is paid for, not at this provider's price. */
+  marketPricing: integer('market_pricing', { mode: 'boolean' }).notNull().default(false),
+  /** Encrypted key, or null when the key comes from `keyReference`. */
+  keyEncrypted: text('key_encrypted'),
+  /** A `${NAME}` environment reference, kept as written. */
+  keyReference: text('key_reference'),
+  /** Custom headers as encrypted JSON: some providers authenticate with one. */
+  headersEncrypted: text('headers_encrypted'),
+  /** The first characters of a stored key, to tell keys apart. */
+  keyPreview: text('key_preview'),
+})
+
+export const models = sqliteTable(
+  'models',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    providerId: integer('provider_id')
+      .notNull()
+      .references(() => providers.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    name: text('name').notNull(),
+    upstreamName: text('upstream_name'),
+    maxOutputTokens: integer('max_output_tokens'),
+    reasoningEffort: text('reasoning_effort'),
+    /** Tokens the model can hold. Only told to clients; the router does not enforce it. */
+    contextWindow: integer('context_window'),
+    /** US dollars per million tokens, for estimating what requests cost. */
+    price: text('price', { mode: 'json' }).$type<Price>(),
+    /** Offered to clients by itself in the gateway's model list. Fallback chains always are. */
+    listed: integer('listed', { mode: 'boolean' }).notNull().default(false),
+  },
+  (table) => [uniqueIndex('models_provider_name').on(table.providerId, table.name)],
+)
+
+export const routers = sqliteTable('routers', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  position: integer('position').notNull(),
+  name: text('name').notNull().unique(),
+})
+
+/** One step of a fallback chain. */
+export const routerTargets = sqliteTable('router_targets', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  routerId: integer('router_id')
+    .notNull()
+    .references(() => routers.id, { onDelete: 'cascade' }),
+  position: integer('position').notNull(),
+  ref: text('ref').notNull(),
+})
+
+export const meta = sqliteTable('meta', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+})
+
+/** One row per attempt on a target: counts only. Anything said is in `requestDetails`. */
+export const usage = sqliteTable(
+  'usage',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    createdAt: integer('created_at').notNull(),
+    sessionId: text('session_id'),
+    api: text('api').notNull(),
+    requestedModel: text('requested_model').notNull(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    inputTokens: integer('input_tokens').notNull(),
+    outputTokens: integer('output_tokens').notNull(),
+    cacheReadTokens: integer('cache_read_tokens').notNull(),
+    cacheWriteTokens: integer('cache_write_tokens').notNull(),
+    status: integer('status').notNull(),
+    durationMs: integer('duration_ms').notNull(),
+    /** Estimated at the model's price when it was recorded; null when it had none. */
+    costUsd: real('cost_usd'),
+  },
+  (table) => [index('usage_created_at').on(table.createdAt), index('usage_session').on(table.sessionId)],
+)
+
+/**
+ * What was exchanged with the provider, with secrets masked. Bodies, which hold prompts,
+ * are kept for failed attempts only. Old rows are removed; their `usage` rows stay.
+ */
+export const requestDetails = sqliteTable('request_details', {
+  usageId: integer('usage_id')
+    .primaryKey()
+    .references(() => usage.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  method: text('method').notNull(),
+  requestHeaders: text('request_headers', { mode: 'json' }).$type<Record<string, string>>().notNull(),
+  requestBody: text('request_body'),
+  responseStatus: integer('response_status'),
+  responseHeaders: text('response_headers', { mode: 'json' }).$type<Record<string, string>>().notNull(),
+  responseBody: text('response_body'),
+  error: text('error'),
+})

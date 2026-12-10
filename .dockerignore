@@ -1,0 +1,13 @@
+# Secrets and local data must never end up in an image.
+.env
+.env.*
+data
+providers.yaml
+routers.yaml
+
+.git
+node_modules
+dist
+dashboard/node_modules
+dashboard/dist
+*.log

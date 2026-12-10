@@ -1,309 +1,164 @@
-import { streamText, generateText, jsonSchema, APICallError } from 'ai'
+import { streamText, generateText, APICallError, type LanguageModel } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGroq } from '@ai-sdk/groq'
 import { createTogetherAI } from '@ai-sdk/togetherai'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
-import type { LanguageModel, ToolSet } from 'ai'
 import type { Model } from '../registry/model-registry'
-import { convertMessages } from './messages'
-import logger from '../logger'
+import { deadline, type Timeouts } from '../router/deadline'
+import { classifyStatus, parseRetryAfter, type Failure } from '../router/failure'
+import type { Attempt } from '../router/fallback'
+import type { SdkOptions } from './request'
+import type { Format } from './format'
+import { tokensFromSdk, type Tokens } from '../usage/recorder'
 
-export interface NonStreamingResponse {
-  id: string
-  object: 'chat.completion'
-  created: number
-  model: string
-  choices: Array<{
-    index: number
-    message: {
-      role: 'assistant'
-      content: string | null
-      tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>
-    }
-    finish_reason: string
-  }>
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+export type AdapterValue = { stream: false; body: object } | { stream: true; chunks: AsyncGenerator<unknown> }
+
+export interface CallContext {
+  signal?: AbortSignal
+  timeouts: Timeouts
+  fetch?: typeof fetch
+  /** Called once when a successful stream ends: with the failure if it broke off. */
+  onStreamEnd: (failure?: Failure) => void
+  /** Token counts, as soon as the provider reports them. */
+  onUsage: (tokens: Partial<Tokens>) => void
 }
 
-export type AdapterResult =
-  | { success: true; stream: false; body: NonStreamingResponse }
-  | { success: true; stream: true; chunks: AsyncGenerator<unknown> }
-  | { success: false; statusCode: number; message: string }
+export const NO_ANSWER = 'Provider sent no answer. Check that its base URL is the API address, often ending in /v1.'
 
-type OpenAITool = { type: 'function'; function: { name: string; description?: string; parameters?: unknown } }
-type OpenAIToolChoice =
-  | 'auto' | 'none' | 'required'
-  | { type: 'function'; function: { name: string } }
+/** Parts after which the client has, or is about to have, output we cannot take back. */
+const OUTPUT_PARTS = new Set(['text-delta', 'reasoning-delta', 'tool-input-start', 'tool-call', 'finish'])
 
-interface ChatRequest {
-  model: string
-  messages: unknown[]
-  stream?: boolean
-  temperature?: number
-  max_tokens?: number
-  top_p?: number
-  stop?: string | string[]
-  tools?: OpenAITool[]
-  tool_choice?: OpenAIToolChoice
-  frequency_penalty?: number
-  presence_penalty?: number
-  seed?: number
-  [key: string]: unknown
-}
-
-const KNOWN_FIELDS = new Set([
-  'model', 'messages', 'stream', 'temperature', 'max_tokens', 'top_p', 'stop',
-  'tools', 'tool_choice', 'frequency_penalty', 'presence_penalty', 'seed',
-])
-
-function createSdkModel(model: Model): LanguageModel {
+function createSdkModel(model: Model, fetch?: typeof globalThis.fetch): LanguageModel {
+  const { apiKey, headers } = model
   switch (model.provider) {
-    case 'openai': {
-      const opts: Record<string, unknown> = { apiKey: model.apiKey }
-      if (model.baseUrl) opts.baseURL = model.baseUrl
-      return createOpenAI(opts)(model.model)
-    }
+    case 'openai':
+      // Compatible servers (Ollama, vLLM, ...) implement Chat Completions, not the Responses API.
+      return model.baseUrl
+        ? createOpenAI({ apiKey, headers, fetch, baseURL: model.baseUrl }).chat(model.upstreamModel)
+        : createOpenAI({ apiKey, headers, fetch })(model.upstreamModel)
     case 'anthropic':
-      return createAnthropic({ apiKey: model.apiKey })(model.model)
+      return createAnthropic({ apiKey, headers, fetch })(model.upstreamModel)
     case 'groq':
-      return createGroq({ apiKey: model.apiKey })(model.model)
+      return createGroq({ apiKey, headers, fetch })(model.upstreamModel)
     case 'together':
-      return createTogetherAI({ apiKey: model.apiKey })(model.model)
+      return createTogetherAI({ apiKey, headers, fetch })(model.upstreamModel)
     case 'google':
-      return createGoogleGenerativeAI({ apiKey: model.apiKey })(model.model)
+      return createGoogleGenerativeAI({ apiKey, headers, fetch })(model.upstreamModel)
     default:
       throw new Error(`Unsupported provider: ${model.provider}`)
   }
 }
 
-function extractStatusCode(err: unknown): number {
-  if (err instanceof APICallError && err.statusCode != null) return err.statusCode
-  return 500
-}
-
-function extractMessage(err: unknown): string {
-  if (err instanceof Error) return err.message
-  return String(err)
-}
-
-function buildSdkOptions(model: Model, request: ChatRequest) {
-  const unknown: string[] = []
-  for (const key of Object.keys(request)) {
-    if (!KNOWN_FIELDS.has(key)) unknown.push(key)
+function toFailure(err: unknown): Failure {
+  const message = err instanceof Error ? err.message : String(err)
+  // A "successful" status on a failed call means the body was not an answer.
+  if (APICallError.isInstance(err) && err.statusCode != null && err.statusCode < 400) {
+    return { kind: 'transient', status: 502, message: NO_ANSWER }
   }
-  if (unknown.length > 0) {
-    logger.warn({ provider: model.provider, model: model.model, fields: unknown }, 'Unsupported request fields dropped')
-  }
-
-  const stop = typeof request.stop === 'string' ? [request.stop] : request.stop
-
-  let tools: ToolSet | undefined
-  if (request.tools && request.tools.length > 0) {
-    tools = {}
-    for (const t of request.tools) {
-      tools[t.function.name] = {
-        description: t.function.description,
-        inputSchema: jsonSchema(t.function.parameters as object ?? {}),
-      }
+  if (APICallError.isInstance(err) && err.statusCode != null) {
+    return {
+      kind: classifyStatus(err.statusCode),
+      status: err.statusCode,
+      message,
+      retryAfterMs: parseRetryAfter(err.responseHeaders?.['retry-after']),
     }
   }
-
-  let toolChoice: unknown
-  if (request.tool_choice) {
-    if (typeof request.tool_choice === 'string') {
-      toolChoice = request.tool_choice
-    } else if (request.tool_choice.type === 'function') {
-      toolChoice = { type: 'tool', toolName: request.tool_choice.function.name }
-    }
-  }
-
-  return {
-    messages: convertMessages(request.messages),
-    temperature: request.temperature,
-    maxTokens: request.max_tokens,
-    topP: request.top_p,
-    stopSequences: stop,
-    tools,
-    toolChoice: toolChoice as never,
-    frequencyPenalty: request.frequency_penalty,
-    presencePenalty: request.presence_penalty,
-    seed: request.seed,
-    maxRetries: 0,
-  }
-}
-
-function mapFinishReason(reason: string): string {
-  if (reason === 'tool-calls') return 'tool_calls'
-  if (reason === 'content-filter') return 'content_filter'
-  return reason
-}
-
-function genId(): string {
-  return `chatcmpl-${Math.random().toString(36).slice(2, 11)}`
+  return { kind: 'transient', status: 502, message }
 }
 
 export async function callAdapter(
   model: Model,
-  routerName: string,
-  request: ChatRequest,
-): Promise<AdapterResult> {
-  const sdkModel = createSdkModel(model)
-  const opts = buildSdkOptions(model, request)
+  options: SdkOptions,
+  stream: boolean,
+  context: CallContext,
+  format: Format,
+): Promise<Attempt<AdapterValue>> {
+  const cap = model.maxOutputTokens
+  if (cap !== undefined) {
+    options = { ...options, maxOutputTokens: Math.min(options.maxOutputTokens ?? cap, cap) }
+  }
+  const providerOptions = model.reasoningEffort ? { openai: { reasoningEffort: model.reasoningEffort } } : undefined
+  const sdkModel = createSdkModel(model, context.fetch)
+  const limit = deadline(context.signal, stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs)
 
-  if (!request.stream) {
+  if (!stream) {
     try {
-      const result = await generateText({ model: sdkModel, ...opts })
-      const toolCalls = result.toolCalls
-      const hasToolCalls = toolCalls && toolCalls.length > 0
-      const usage = result.usage
-      return {
-        success: true,
-        stream: false,
-        body: {
-          id: genId(),
-          object: 'chat.completion',
-          created: Math.floor(Date.now() / 1000),
-          model: routerName,
-          choices: [{
-            index: 0,
-            message: {
-              role: 'assistant',
-              content: hasToolCalls ? null : (result.text || null),
-              ...(hasToolCalls ? {
-                tool_calls: toolCalls.map(tc => ({
-                  id: tc.toolCallId,
-                  type: 'function' as const,
-                  function: { name: tc.toolName, arguments: JSON.stringify(tc.input) },
-                })),
-              } : {}),
-            },
-            finish_reason: mapFinishReason(result.finishReason),
-          }],
-          usage: {
-            prompt_tokens: usage.inputTokens ?? 0,
-            completion_tokens: usage.outputTokens ?? 0,
-            total_tokens: (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
-          },
-        },
-      }
+      const result = await generateText({ model: sdkModel, ...options, providerOptions, abortSignal: limit.signal })
+      context.onUsage(tokensFromSdk(result.usage))
+      return { ok: true, value: { stream: false, body: format.response(result) } }
     } catch (err) {
-      return { success: false, statusCode: extractStatusCode(err), message: extractMessage(err) }
+      return { ok: false, failure: limit.failure() ?? toFailure(err) }
+    } finally {
+      limit.clear()
     }
   }
 
-  // Streaming
-  const id = genId()
-  const created = Math.floor(Date.now() / 1000)
+  const parts = streamText({
+    model: sdkModel,
+    ...options,
+    providerOptions,
+    abortSignal: limit.signal,
+    // Raw chunks show the provider is alive while it sends things the SDK skips, such as reasoning.
+    includeRawChunks: true,
+    // The default handler prints the whole error, request body included.
+    onError: () => {},
+  }).fullStream[Symbol.asyncIterator]()
 
-  let streamResult: ReturnType<typeof streamText>
-  try {
-    streamResult = streamText({ model: sdkModel, ...opts })
-  } catch (err) {
-    return { success: false, statusCode: extractStatusCode(err), message: extractMessage(err) }
-  }
-
-  const iter = streamResult.fullStream[Symbol.asyncIterator]()
-
-  let firstPart: IteratorResult<Awaited<ReturnType<typeof iter.next>>['value']>
-  try {
-    firstPart = await iter.next() as typeof firstPart
-  } catch (err) {
-    return { success: false, statusCode: extractStatusCode(err), message: extractMessage(err) }
-  }
-
-  if (!firstPart.done && firstPart.value.type === 'error') {
-    const err = firstPart.value.error
-    return { success: false, statusCode: extractStatusCode(err), message: extractMessage(err) }
-  }
-
-  async function* chunkGenerator(): AsyncGenerator<unknown> {
-    const toolCallIndexMap = new Map<string, number>()
-    let nextToolIndex = 0
-
-    async function* processAll() {
-      if (!firstPart.done) yield firstPart.value
-      while (true) {
-        let next: IteratorResult<unknown>
-        try {
-          next = await iter.next() as IteratorResult<unknown>
-        } catch (err) {
-          yield { type: 'error', error: err }
-          return
-        }
-        if (next.done) return
-        yield next.value
-      }
-    }
-
-    for await (const part of processAll()) {
-      const p = part as Record<string, unknown>
-
-      if (p.type === 'text-delta') {
-        yield {
-          id, object: 'chat.completion.chunk', created, model: routerName,
-          choices: [{ index: 0, delta: { content: p.text as string }, finish_reason: null }],
-        }
-        continue
-      }
-
-      if (p.type === 'tool-input-start') {
-        const idx = nextToolIndex++
-        toolCallIndexMap.set(p.id as string, idx)
-        yield {
-          id, object: 'chat.completion.chunk', created, model: routerName,
-          choices: [{
-            index: 0,
-            delta: {
-              tool_calls: [{
-                index: idx,
-                id: p.id as string,
-                type: 'function',
-                function: { name: p.toolName as string, arguments: '' },
-              }],
-            },
-            finish_reason: null,
-          }],
-        }
-        continue
-      }
-
-      if (p.type === 'tool-input-delta') {
-        const idx = toolCallIndexMap.get(p.id as string) ?? 0
-        yield {
-          id, object: 'chat.completion.chunk', created, model: routerName,
-          choices: [{
-            index: 0,
-            delta: { tool_calls: [{ index: idx, function: { arguments: p.delta as string } }] },
-            finish_reason: null,
-          }],
-        }
-        continue
-      }
-
-      if (p.type === 'finish') {
-        const usage = p.totalUsage as { inputTokens?: number; outputTokens?: number } | undefined
-        yield {
-          id, object: 'chat.completion.chunk', created, model: routerName,
-          choices: [{ index: 0, delta: {}, finish_reason: mapFinishReason(p.finishReason as string) }],
-          ...(usage ? {
-            usage: {
-              prompt_tokens: usage.inputTokens ?? 0,
-              completion_tokens: usage.outputTokens ?? 0,
-              total_tokens: (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
-            },
-          } : {}),
-        }
-        continue
-      }
-
-      if (p.type === 'error') {
-        const errMsg = extractMessage(p.error)
-        yield { error: { message: errMsg, type: 'router_error', code: 500 } }
-        return
-      }
+  const next = async (): Promise<{ part?: Record<string, any>; failure?: Failure }> => {
+    try {
+      const { done, value } = await parts.next()
+      const aborted = limit.failure()
+      if (aborted) return { failure: aborted }
+      if (done) return {}
+      if (value.type === 'error') return { failure: toFailure(value.error) }
+      return { part: value as Record<string, any> }
+    } catch (err) {
+      return { failure: limit.failure() ?? toFailure(err) }
     }
   }
 
-  return { success: true, stream: true, chunks: chunkGenerator() }
+  // Read ahead to the first output, so that a failure before it can still fall back.
+  let first: Record<string, any> | undefined
+  while (!first) {
+    const { part, failure } = await next()
+    if (failure || !part) {
+      limit.clear()
+      return {
+        ok: false,
+        failure: failure ?? { kind: 'transient', status: 502, message: 'Provider returned an empty stream' },
+      }
+    }
+    limit.reset()
+    if (OUTPUT_PARTS.has(part.type)) first = part
+  }
+
+  // The SDK "finishes" even when what came back was no answer at all, such as a website's page.
+  if (first.type === 'finish' && !first.totalUsage?.inputTokens && !first.totalUsage?.outputTokens) {
+    limit.clear()
+    return { ok: false, failure: { kind: 'transient', status: 502, message: NO_ANSWER } }
+  }
+
+  async function* chunks(): AsyncGenerator<unknown> {
+    const output = format.stream()
+    let failure: Failure | undefined
+    let finished = false
+    try {
+      yield* output.start()
+      let part: Record<string, any> | undefined = first
+      while (part) {
+        if (part.type === 'finish') context.onUsage(tokensFromSdk(part.totalUsage))
+        yield* output.part(part)
+        limit.reset()
+        ;({ part, failure } = await next())
+      }
+      finished = true
+      if (failure) yield* output.error(failure)
+    } finally {
+      limit.clear()
+      context.onStreamEnd(finished ? failure : { kind: 'aborted', status: 499, message: 'Stream abandoned' })
+    }
+  }
+
+  return { ok: true, value: { stream: true, chunks: chunks() } }
 }

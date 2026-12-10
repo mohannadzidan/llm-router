@@ -2,23 +2,26 @@
   "name": "llm-router",
   "version": "1.0.0",
   "description": "",
+  "keywords": [],
+  "license": "ISC",
+  "author": "",
+  "bin": {
+    "lrclaude": "bin/lrclaude.js"
+  },
   "main": "index.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && pnpm --filter dashboard build",
     "start": "node dist/index.js",
-    "dev": "tsc -p tsconfig.json && node dist/index.js",
-    "test": "vitest"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "packageManager": "pnpm@10.33.2",
-  "devDependencies": {
-    "@types/js-yaml": "^4.0.9",
-    "@types/node": "^25.6.0",
-    "supertest": "^7.2.2",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.5"
+    "dev": "pnpm build && node dist/index.js",
+    "test": "vitest",
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "build:server": "tsc -p tsconfig.json",
+    "dev:dashboard": "pnpm --filter dashboard dev",
+    "test:dashboard": "pnpm --filter dashboard test",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter dashboard typecheck",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.71",
@@ -26,11 +29,35 @@
     "@ai-sdk/groq": "^3.0.35",
     "@ai-sdk/openai": "^3.0.53",
     "@ai-sdk/togetherai": "^2.0.45",
+    "@fastify/static": "^11.0.0",
     "ai": "^6.0.168",
+    "better-sqlite3": "^13.2.0",
     "dotenv": "^17.4.2",
+    "drizzle-orm": "0.45.4",
     "fastify": "^5.8.5",
     "js-yaml": "^4.1.1",
     "pino": "^10.3.1",
-    "pino-pretty": "^13.1.3"
+    "pino-pretty": "^13.1.3",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^25.6.0",
+    "drizzle-kit": "^0.31.11",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "supertest": "^7.2.2",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.5"
+  },
+  "packageManager": "pnpm@10.33.2",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "ignoredBuiltDependencies": [
+      "better-sqlite3"
+    ]
   }
 }

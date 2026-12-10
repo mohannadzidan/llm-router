@@ -1,117 +1,114 @@
 import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
-import type { Config, ProviderEntry, RouterEntry } from './types'
+import { z } from 'zod'
+import { providerSchema, routerSchema } from './schema'
+import { subscriptionOf } from '../subscriptions'
+import logger from '../logger'
+import type { Config } from './types'
 
-const VALID_PROVIDERS = new Set(['openai', 'anthropic', 'groq', 'together', 'google'])
-
-function loadYaml(filePath: string, label: string): unknown[] {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`${label} not found at ${filePath}`)
+/** A missing or empty file is an empty list: the Claude subscription needs neither. */
+function loadYaml(rootDir: string, file: string, errors: string[]): unknown[] {
+  const filePath = path.join(rootDir, file)
+  if (!fs.existsSync(filePath)) return []
+  try {
+    const content = yaml.load(fs.readFileSync(filePath, 'utf8')) ?? []
+    if (Array.isArray(content)) return content
+    errors.push(`${file} must be a YAML list`)
+  } catch (e) {
+    // The parser's message quotes the surrounding lines, which may hold API keys.
+    const line = (e as { mark?: { line: number } }).mark?.line
+    errors.push(`${file}: invalid YAML${line === undefined ? '' : ` at line ${line + 1}`}`)
   }
-  const content = yaml.load(fs.readFileSync(filePath, 'utf8'))
-  if (!Array.isArray(content) || content.length === 0) {
-    throw new Error(`${label} must be a non-empty YAML list`)
-  }
-  return content
+  return []
 }
 
-export function loadConfig(rootDir: string = process.cwd()): Config {
-  const providersPath = path.join(rootDir, 'providers.yaml')
-  const routersPath = path.join(rootDir, 'routers.yaml')
-
-  const errors: string[] = []
-
-  let rawProviders: unknown[]
-  let rawRouters: unknown[]
-
-  try {
-    rawProviders = loadYaml(providersPath, 'providers.yaml')
-  } catch (e) {
-    errors.push((e as Error).message)
-    rawProviders = []
-  }
-
-  try {
-    rawRouters = loadYaml(routersPath, 'routers.yaml')
-  } catch (e) {
-    errors.push((e as Error).message)
-    rawRouters = []
-  }
-
-  const providers: ProviderEntry[] = []
-  for (let i = 0; i < rawProviders.length; i++) {
-    const entry = rawProviders[i] as Record<string, unknown>
-    const prefix = `providers.yaml[${i}]`
-
-    if (!VALID_PROVIDERS.has(entry.provider as string)) {
-      errors.push(`${prefix}: unknown provider "${entry.provider}"`)
+function parseList<T>(schema: z.ZodType<T>, items: unknown[], file: string, errors: string[]): T[] {
+  return items.flatMap((item, i) => {
+    const result = schema.safeParse(item)
+    if (result.success) return [result.data]
+    for (const issue of result.error.issues) {
+      const field = issue.path.length > 0 ? `.${issue.path.join('.')}` : ''
+      errors.push(`${file}[${i}]${field}: ${issue.message}`)
     }
-    if (typeof entry.api_key !== 'string' || !entry.api_key) {
-      errors.push(`${prefix}: api_key must be a non-empty string`)
-    }
-    if (!Array.isArray(entry.models) || entry.models.length === 0) {
-      errors.push(`${prefix}: models must be a non-empty list`)
-    }
-    if (entry.base_url !== undefined && entry.provider !== 'openai') {
-      errors.push(`${prefix}: base_url is only valid for openai provider`)
-    }
+    return []
+  })
+}
 
-    if (errors.length === 0 || !errors.some(e => e.startsWith(prefix))) {
-      providers.push({
-        provider: entry.provider as ProviderEntry['provider'],
-        api_key: entry.api_key as string,
-        models: entry.models as string[],
-        base_url: entry.base_url as string | undefined,
-      })
+/** Validates entries as written, resolving `${NAME}` references against `env`. */
+export function validateConfig(
+  rawProviders: unknown[],
+  rawRouters: unknown[],
+  env: NodeJS.ProcessEnv,
+  errors: string[] = [],
+  minModels = 1,
+): Config {
+  const providers = parseList(providerSchema(env, minModels), rawProviders, 'providers', errors)
+  const routers = parseList(routerSchema, rawRouters, 'routers', errors)
+
+  const names = new Set<string>()
+  for (const router of routers) {
+    if (names.has(router.name)) errors.push(`routers: duplicate router name "${router.name}"`)
+    names.add(router.name)
+
+    for (const ref of router.models) {
+      const [prefix, ...rest] = ref.split(':')
+      const model = rest.join(':')
+      const found =
+        providers.some((p) => (p.name ?? p.provider) === prefix && p.models.includes(model)) ||
+        // A subscription's own models need no entry.
+        Boolean(subscriptionOf(prefix)?.claims(model))
+      if (!found) errors.push(`routers: model reference "${ref}" not found in any provider`)
     }
-  }
-
-  const routerNames = new Set<string>()
-  const routers: RouterEntry[] = []
-
-  for (let i = 0; i < rawRouters.length; i++) {
-    const entry = rawRouters[i] as Record<string, unknown>
-    const prefix = `routers.yaml[${i}]`
-
-    if (typeof entry.name !== 'string' || !entry.name) {
-      errors.push(`${prefix}: name must be a non-empty string`)
-      continue
-    }
-    if (routerNames.has(entry.name)) {
-      errors.push(`${prefix}: duplicate router name "${entry.name}"`)
-    }
-    routerNames.add(entry.name)
-
-    if (!Array.isArray(entry.models) || entry.models.length === 0) {
-      errors.push(`${prefix} ("${entry.name}"): models must be a non-empty list`)
-      continue
-    }
-
-    for (const ref of entry.models as string[]) {
-      const colonIdx = ref.indexOf(':')
-      if (colonIdx === -1) {
-        errors.push(`${prefix}: invalid model reference "${ref}" (expected "provider:model")`)
-        continue
-      }
-      const refProvider = ref.slice(0, colonIdx)
-      const refModel = ref.slice(colonIdx + 1)
-      const found = providers.some(
-        p => p.provider === refProvider && p.models.includes(refModel),
-      )
-      if (!found) {
-        errors.push(
-          `${prefix}: model reference "${ref}" not found in any providers.yaml entry`,
-        )
-      }
-    }
-
-    routers.push({ name: entry.name, models: entry.models as string[] })
   }
 
   if (errors.length > 0) {
-    throw new Error(`Configuration errors:\n  - ${errors.join('\n  - ')}`)
+    throw new ConfigError(errors)
   }
 
   return { providers, routers }
+}
+
+export class ConfigError extends Error {
+  constructor(readonly errors: string[]) {
+    super(`Configuration errors:\n  - ${errors.join('\n  - ')}`)
+  }
+}
+
+const RETIRED_MARKER = '# NO LONGER SUPPORTED'
+const RETIRED_NOTICE = `${RETIRED_MARKER}: editing this file has no effect.
+# The router imported its settings into its database and does not read it again.
+# To configure providers, models, keys or fallbacks, use the dashboard
+# (http://127.0.0.1:28799 by default).
+# You can delete this file once you have checked the settings there.
+
+`
+
+/** Says at the top of each imported file that it is no longer read. */
+export function retireConfigFiles(rootDir: string): void {
+  for (const file of ['providers.yaml', 'routers.yaml']) {
+    const filePath = path.join(rootDir, file)
+    try {
+      if (!fs.existsSync(filePath)) continue
+      const content = fs.readFileSync(filePath, 'utf8')
+      if (!content.startsWith(RETIRED_MARKER)) fs.writeFileSync(filePath, RETIRED_NOTICE + content)
+    } catch (e) {
+      // A read-only file is no reason to stop: the notice is only a courtesy.
+      logger.warn({ file, code: (e as NodeJS.ErrnoException).code }, 'Could not mark the file as imported')
+    }
+  }
+}
+
+/** The YAML files as written, with any problem reading them added to `errors`. */
+export function readConfigFiles(rootDir: string, errors: string[]) {
+  return {
+    providers: loadYaml(rootDir, 'providers.yaml', errors),
+    routers: loadYaml(rootDir, 'routers.yaml', errors),
+  }
+}
+
+export function loadConfig(rootDir: string = process.cwd(), env: NodeJS.ProcessEnv = process.env): Config {
+  const errors: string[] = []
+  const raw = readConfigFiles(rootDir, errors)
+  return validateConfig(raw.providers, raw.routers, env, errors)
 }

@@ -1,0 +1,1 @@
+ALTER TABLE `providers` ADD `headers_encrypted` text;

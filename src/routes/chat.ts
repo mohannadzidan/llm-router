@@ -1,33 +1,41 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import type { ModelRegistry } from '../registry/model-registry'
+import type { ChatRequest } from '../adapter/request'
+import type { Timeouts } from '../router/deadline'
 import { route } from '../router/model-router'
+import { disconnectSignal } from './disconnect'
 import logger from '../logger'
+import { sessionIdOf, type UsageRecorder } from '../usage/recorder'
 
-interface ChatBody {
-  model: string
-  messages: unknown[]
-  stream?: boolean
-  [key: string]: unknown
-}
-
-export function registerChatRoute(app: FastifyInstance, registry: ModelRegistry) {
+export function registerChatRoute(
+  app: FastifyInstance,
+  registry: ModelRegistry,
+  timeouts: Timeouts,
+  usage: UsageRecorder,
+) {
   app.post('/v1/chat/completions', async (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as Record<string, unknown>
+    const body = request.body as ChatRequest | undefined
 
     if (!body || typeof body !== 'object' || typeof body.model !== 'string' || !Array.isArray(body.messages)) {
       return reply.code(400).send({
-        error: { message: 'Request body must include model (string) and messages (array)', type: 'invalid_request_error' },
+        error: {
+          message: 'Request body must include model (string) and messages (array)',
+          type: 'invalid_request_error',
+        },
       })
     }
 
-    const { model: routerName } = body as ChatBody
-    const isStream = body.stream === true
+    logger.info({ routerName: body.model, stream: body.stream === true }, 'Request received')
 
-    logger.info({ routerName, stream: isStream }, 'Request received')
-
-    const outcome = await route(registry, routerName, body)
+    const outcome = await route(registry, body.model, body, {
+      signal: disconnectSignal(reply),
+      timeouts,
+      usage,
+      sessionId: sessionIdOf(request.headers),
+    })
 
     if (outcome.type === 'error') {
+      if (outcome.retryAfterSecs) reply.header('retry-after', outcome.retryAfterSecs)
       return reply.code(outcome.statusCode).send({
         error: { message: outcome.message, type: outcome.errorType },
       })
@@ -51,9 +59,8 @@ export function registerChatRoute(app: FastifyInstance, registry: ModelRegistry)
         raw.write(`data: ${JSON.stringify(chunk)}\n\n`)
       }
     } catch (err) {
-      logger.error({ err }, 'Stream error')
-      const errMsg = err instanceof Error ? err.message : String(err)
-      raw.write(`data: ${JSON.stringify({ error: { message: errMsg, type: 'router_error', code: 500 } })}\n\n`)
+      logger.error({ error: (err as Error).name }, 'Stream error')
+      raw.write(`data: ${JSON.stringify({ error: { message: 'Stream failed', type: 'router_error', code: 500 } })}\n\n`)
     }
 
     raw.write('data: [DONE]\n\n')

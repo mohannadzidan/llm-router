@@ -5,28 +5,31 @@ In nature, ants are fault-tolerant routers. When a path is blocked, they don't s
 
 ## How It Works
 
-The router exposes a standard OpenAI-compatible API (`POST /v1/chat/completions`, `GET /v1/models`). Clients send requests exactly as they would to OpenAI — same headers, same body shape, same streaming format.
+The router serves two APIs:
 
-You configure two files:
+- **OpenAI** (`POST /v1/chat/completions`, `GET /v1/models`), for any OpenAI-compatible client.
+- **Anthropic** (`POST /v1/messages`), for Claude Code, including on your Claude subscription.
 
-**`providers.yaml`** — your inventory of API keys and the models available under each one. Multiple keys for the same provider are defined as separate entries. Each `(key, model)` combination is an independent unit with its own throttle state.
+Configuration is edited in the [dashboard](#dashboard). To start from files instead, write these two before the first run:
 
-**`routers.yaml`** — named routing profiles. Each profile is an ordered list of `provider:model` references. When all models in a profile are available, the first one wins. When the first is throttled, the second is tried. And so on.
+**`providers.yaml`** — your inventory of API keys and the models available under each one. Multiple keys for the same provider are defined as separate entries. Each `(key, model)` combination is an independent unit with its own circuit breaker.
+
+**`routers.yaml`** — named routing profiles. Each profile is an ordered list of `provider:model` references. The first model in the list answers. If it fails, or its breaker is open, the next is tried.
 
 ```yaml
 # providers.yaml
 - provider: anthropic
-  api_key: sk-ant-key1
+  api_key: ${ANTHROPIC_KEY_1}
   models:
     - claude-opus-4-5
 
 - provider: anthropic
-  api_key: sk-ant-key2
+  api_key: ${ANTHROPIC_KEY_2}
   models:
     - claude-opus-4-5
 
 - provider: groq
-  api_key: gsk_...
+  api_key: ${GROQ_API_KEY}
   models:
     - llama-3.3-70b-versatile
 
@@ -46,7 +49,196 @@ You configure two files:
     - openai:llama3.2             # local fallback
 ```
 
-Point any OpenAI-compatible client at `http://localhost:3000` and use `smart` as the model name. The router resolves the rest.
+Start the router with `GATEWAY_KEY` set, point an OpenAI-compatible client at `http://localhost:28799/v1` with that key as its API key, and use `smart` as the model name.
+
+```sh
+cp .env.example .env   # then fill in GATEWAY_KEY
+pnpm install
+pnpm dev
+```
+
+---
+
+## Quick start
+
+```sh
+pnpm install
+docker compose up -d --build        # or: pnpm dev
+ln -s "$PWD/bin/lrclaude.js" ~/.local/bin/lrclaude   # once
+lrclaude
+```
+
+`lrclaude` is Claude Code on your subscription, routed through the router. It reads the gateway key, adds the router's models to `/model` and passes your arguments on (`lrclaude --resume`). There is nothing to export, and models you add in the dashboard appear the next time you start it.
+
+The router generates the gateway key on first start, in `data/gateway.key`. `lrclaude --gateway-key` prints it for signing in to the dashboard. Set `LR_URL` if the router isn't at `http://127.0.0.1:28799`, or `LR_DATA_DIR` if its data folder isn't `./data`.
+
+Adding models to `/model` needs Claude Code 2.1.242 or later.
+
+`/model` lists your fallback chains under their own names. To list a single model too, edit it in the dashboard and tick **List in the gateway's models**; it appears as `model · provider`. Models are unlisted by default, but can still be asked for as `provider:model` (`lrclaude --model nvidia:z-ai/glm-5.3-flash`).
+
+Claude Code assumes a 1M context window for a model it doesn't know. Set **Context window** on your models in the dashboard, and `lrclaude` passes the smallest one on as `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
+
+---
+
+## Dashboard
+
+Open `http://127.0.0.1:28799` and sign in with the key from `lrclaude --gateway-key`.
+
+- **Overview:** input, output, cache read and cache write tokens over time and per model.
+- **Sessions:** the same figures per Claude Code session, and each session's requests.
+- **Configuration:** providers, keys, models and fallback chains. Changes apply without a restart.
+
+Prompts and responses are not recorded, except the start of those that fail (see **Request details**).
+
+### Forward client headers
+
+For `anthropic` and `anthropic-compatible` providers you can turn on **Forward client headers**. The provider is then told which app is calling (`user-agent`, `x-app`, `x-stainless-*` and the Claude Code session ID), exactly as that app sent them. Logins, cookies and the gateway key are never forwarded. It is off by default.
+
+### Model names and sizes
+
+When you add or import a model, its name in the router is filled in from the provider's ID, such as `glm-5.3-flash` for `z-ai/glm-5.3-flash`; you can change it. The dashboard also looks up its context window (and, for `openai` providers, its reasoning efforts) in the public [models.dev](https://models.dev) catalog. The router downloads the whole catalog at most once a day and sends nothing about your setup. Values for a proxy come from other providers serving a model of the same name, so check them.
+
+### Claude subscription
+
+Under **Configuration**, add a provider of type **Claude subscription (Claude Code)** to name its models, put them in chains, set context windows and see their use. It has no key: Claude Code sends its own login with each request and the router stores nothing, so **use these models only from Claude Code**. The router does not check this: it passes on whatever login a request brings. **Fetch models** lists Anthropic's models from models.dev, which may include some your plan does not. `claude-*` requests reach your subscription whether or not you add it.
+
+Its use counts as $0. Turn on **Estimate at API prices** to see what it would have cost.
+
+The subscription is for your own use. Do not share this gateway so that others use your login.
+
+Each subscription is an adapter in `src/subscriptions/`, which is where another one would go.
+
+### Estimated cost
+
+A model's price in US dollars per million tokens comes from models.dev, so there is nothing to enter for a model it knows. For one it does not know, the model dialog asks for the four prices (0 by default); you can also override a known price, for instance on a proxy that charges differently.
+
+A request is priced when it is recorded, and a later price change does not rewrite it. Requests with no price, or a price of zero, are priced once their model gets one.
+
+Some free tiers, such as NVIDIA's, are listed as $0. To see what the same use would cost when paid for, turn on **Price at market rates** on the provider: it takes the maker's price, or the one most other hosts ask. Requests already recorded at $0 are repriced; turning it off later does not undo that.
+
+These are estimates: long-context price tiers are ignored. A `+` after a total means some requests in it have no price.
+
+The catalog is kept in `data/models-catalog.json`, downloaded again only when it is over a day old and something needs it. If that download fails, the old copy is used.
+
+### Request details
+
+**Requests** lists every call to a provider. Open one to see its URL, the headers sent and received, and for a failure the error and the first 1,000 characters of each body. **Failed requests therefore store part of your prompt.** Logins, keys, cookies and custom header values are masked. The newest 5,000 requests keep these details; the token counts of older ones remain.
+
+Requests the router turns away before calling a provider, such as an unknown model, are not listed.
+
+### Custom headers
+
+A provider can carry headers that are sent with every request to it, including **Fetch models**. They replace headers of the same name, `authorization` among them. They are encrypted in the database, but shown in full to anyone signed in to the dashboard. In `providers.yaml`, use `headers: {Name: value}`.
+
+### Where things are stored
+
+Configuration and usage live in `data/router.db`. Keys are encrypted with `data/secret.key`; if that file is lost, enter the keys again. The first characters of each key (at most 12) are kept readable so you can tell them apart.
+
+The router imports `providers.yaml` and `routers.yaml` the first time it finds them and adds a notice to the top of each. **After that, edits to those files have no effect:** change settings in the dashboard.
+
+### Developing the dashboard
+
+Run the router with `pnpm dev`, then `pnpm dev:dashboard` in a second terminal. `pnpm test`, `pnpm test:dashboard run`, `pnpm typecheck`, `pnpm lint` and `pnpm format:check` cover the repository.
+
+---
+
+## Docker
+
+One container runs the router and serves the dashboard.
+
+```sh
+docker compose up -d --build
+```
+
+Open `http://127.0.0.1:28799`. Set `ROUTER_PORT` to use another port. Data is kept in `./data`, the same folder `pnpm dev` uses, so don't run both at once. The container runs as user 1000, which must be able to write there.
+
+If you have `providers.yaml` and `routers.yaml` that were never imported, start once with:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.import.yml up --build
+```
+
+A model server on your own machine is `host.docker.internal` from inside the container, not `localhost`. On Linux that server must also listen on more than `127.0.0.1`.
+
+---
+
+## Claude Code
+
+The router also serves Anthropic's `POST /v1/messages`, so Claude Code can use it with your Claude subscription. No Anthropic API key and no config files are needed: any `claude-*` model without a router of its own is forwarded unchanged to `api.anthropic.com` with the login Claude Code sends.
+
+```sh
+# the router
+GATEWAY_KEY=<long random string> pnpm dev
+
+# Claude Code
+ANTHROPIC_BASE_URL=http://127.0.0.1:28799 \
+ANTHROPIC_CUSTOM_HEADERS="x-gateway-key: <the same string>" \
+claude
+```
+
+Do not set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`: either replaces your subscription login.
+
+To fall back to the same model on another platform, define a router named after the model:
+
+```yaml
+# providers.yaml
+- provider: anthropic-compatible
+  name: openrouter
+  api_key: ${OPENROUTER_API_KEY}
+  base_url: https://openrouter.ai/api
+  models: [claude-sonnet-5-5]
+  model_map:
+    claude-sonnet-5-5: anthropic/claude-sonnet-5.5   # check the platform's own model ID
+
+# routers.yaml
+- name: claude-sonnet-5-5
+  models:
+    - claude-subscription:claude-sonnet-5-5
+    - openrouter:claude-sonnet-5-5
+```
+
+Fallback requests are billed to that platform. Your Claude login is only ever sent to `api.anthropic.com`.
+
+### Other models in Claude Code
+
+`openai`, `groq`, `together` and `google` targets are translated to and from Anthropic's format. For an OpenAI-compatible endpoint such as NVIDIA's:
+
+```yaml
+# providers.yaml
+- provider: openai
+  name: nvidia
+  api_key: ${NVIDIA_API_KEY}
+  base_url: https://integrate.api.nvidia.com/v1
+  models: [<model id from the provider>]
+  max_output_tokens: 8192   # optional, for models that reject Claude Code's large max_tokens
+
+# routers.yaml
+- name: nvidia
+  models: ["nvidia:<model id from the provider>"]
+```
+
+Select it with `/model nvidia`, or start Claude Code with `ANTHROPIC_CUSTOM_MODEL_OPTION=nvidia` to list it in the menu.
+
+Listing such a target after `claude-subscription` in a router makes it a fallback for Claude. Nothing falls back to another model unless a router lists it.
+
+Translation drops what other models cannot use: thinking blocks, prompt-cache markers and server tools such as web search. Token counting is not available for these targets. Claude Code's docs do not support non-Claude models, so expect differences in tool use.
+
+---
+
+## Fallback and Circuit Breaker
+
+Each provider, model and key combination has its own breaker.
+
+| Failure | Action |
+|---|---|
+| 429 | Open at once, for `retry-after` if given |
+| 5xx, 529, timeout, network error | Open after 3 in a row |
+| 401, 402, 403, 404 | Open at once |
+| Any other 4xx | Returned to the client, no fallback |
+
+An open breaker waits 10 seconds, doubling each time the trial fails, up to one hour. A `retry-after` from the provider is followed instead, also up to one hour. Then one trial request goes through. The dashboard counts the wait down under **Configuration** and can reset it. Fallback happens only before any output has reached the client.
+
+On `/v1/messages`, a request with a single target is always sent and the provider's own response is returned. A 401 or 403 from the subscription is returned to Claude Code, which refreshes its login.
 
 ---
 
@@ -54,12 +246,11 @@ Point any OpenAI-compatible client at `http://localhost:3000` and use `smart` as
 
 **Multiple keys, one endpoint.** You have two Alibaba keys and three Groq keys spread across different accounts. Define them all in `providers.yaml`. Create a router that cycles through them in priority order. The one that's available answers. You stop thinking about which key to use.
 
-**Local fallback when the cloud is unavailable.** Production traffic goes to Anthropic. If it's throttled or down, requests fall to Groq. If that's also unavailable, a local Ollama instance picks up the work. One config, no manual switching.
+**Local fallback when the cloud is unavailable.** Traffic goes to Anthropic. If it's throttled or down, requests fall to Groq. If that's also unavailable, a local Ollama instance picks up the work. One config, no manual switching.
 
+**Cost-aware prioritization.** Put cheaper models earlier in a router's list. Requests resolve against the cheaper option by default. Expensive models serve as fallbacks.
 
-**Cost-aware prioritization.** Put cheaper models earlier in a router's list. Requests resolve against the cheaper option by default. Expensive models serve as fallbacks
-
-**Free-tier drain.** Providers like Groq and Google give generous free daily quotas that reset at UTC midnight. Put those models first in your router. They absorb the bulk of your daily request volume. Paid capacity only activates when free capacity is exhausted.
+**Free-tier drain.** Put models with free quotas first in your router. Paid capacity is used only while they are refusing requests.
 
 ---
 
@@ -69,12 +260,19 @@ Point any OpenAI-compatible client at `http://localhost:3000` and use `smart` as
 
 | Field | Required | Description |
 |---|---|---|
-| `provider` | Yes | One of: `openai`, `anthropic`, `groq`, `together`, `google` |
-| `api_key` | Yes | Literal API key value |
+| `provider` | Yes | One of: `openai`, `anthropic`, `groq`, `together`, `google`, `anthropic-compatible` |
+| `api_key` | Yes | The key, or `${NAME}` to read it from the environment or `.env` |
 | `models` | Yes | List of model identifiers available under this key |
-| `base_url` | No | `openai` only. Overrides the endpoint — use for Ollama, LM Studio, vLLM |
+| `base_url` | No | `openai`: overrides the endpoint — use for Ollama, LM Studio, vLLM. Required for `anthropic-compatible` |
+| `name` | No | Prefix for router references, instead of the provider type |
+| `auth` | No | `anthropic-compatible` only: `bearer` (default) or `x-api-key` |
+| `model_map` | No | Router model name to the provider's own model ID |
+| `max_output_tokens` | No | Translated providers only: upper limit for `max_tokens` |
+| `reasoning_effort` | No | `openai` only: sent with every request |
 
-> **This file contains secrets. Add it to `.gitignore` immediately. It is never committed to version control.**
+`base_url` accepts `${NAME}` too. Unknown settings are rejected, so that typos don't pass silently.
+
+> **This file may contain secrets. It is listed in `.gitignore`; keep it that way.**
 
 ### `routers.yaml`
 
@@ -89,7 +287,12 @@ When a `provider:model` reference matches multiple `providers.yaml` entries (sam
 
 | Variable | Default | Description |
 |---|---|---|
-| `PORT` | `3000` | Port to listen on |
+| `GATEWAY_KEY` | generated | Password clients must send. Generated in `DATA_DIR/gateway.key` if unset |
+| `HOST` | `127.0.0.1` | Address to listen on |
+| `PORT` | `28799` | Port to listen on |
+| `DATA_DIR` | `data` | Where the database and the key that encrypts your keys are kept |
+| `FIRST_OUTPUT_TIMEOUT_MS` | `60000` | Streaming: longest silence from the provider |
+| `REQUEST_TIMEOUT_MS` | `600000` | Non-streaming: longest wait for the response |
 | `LOG_LEVEL` | `info` | `trace` / `debug` / `info` / `warn` / `error` |
 | `LOG_FORMAT` | `pretty` | `pretty` for human-readable output, `json` for structured lines |
 
@@ -99,7 +302,7 @@ When a `provider:model` reference matches multiple `providers.yaml` entries (sam
 
 ### `GET /v1/models`
 
-Returns the list of named routers as an OpenAI-compatible model list.
+Returns an OpenAI-compatible list of the fallback chains, followed by the models marked as listed, as `provider:model`.
 
 ```json
 {
@@ -111,9 +314,13 @@ Returns the list of named routers as an OpenAI-compatible model list.
 }
 ```
 
+### `POST /v1/messages`
+
+Anthropic's Messages API. `model` is a router name, or any `claude-*` model for your subscription. `POST /v1/messages/count_tokens` works for Anthropic-format targets. Errors use Anthropic's shape.
+
 ### `POST /v1/chat/completions`
 
-Standard OpenAI chat completions. The `model` field must be the name of a defined router. All other fields are forwarded to the underlying provider.
+Standard OpenAI chat completions. The `model` field must be the name of a defined router. `temperature`, `max_tokens`, `top_p`, `stop`, `tools`, `tool_choice`, `frequency_penalty`, `presence_penalty` and `seed` are forwarded. Other fields are dropped with a warning.
 
 Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI-compatible SSE in real time. Tool calling is proxied transparently.
 
@@ -122,7 +329,8 @@ Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI
 | Condition | Status | Body |
 |---|---|---|
 | Unknown router name | 400 | `{"error": {"message": "Unknown model: <n>", "type": "invalid_request_error"}}` |
-| All models throttled | 429 | `{"error": {"message": "All models for router '<n>' are currently throttled.", "type": "router_error"}}` |
+| Every model failed | The last failure's status | `{"error": {"message": "...", "type": "router_error"}}` |
+| Every breaker open | 429 or 503, with `retry-after` | `{"error": {"message": "...", "type": "router_error"}}` |
 | Mid-stream failure | SSE | `data: {"error": {...}}` then `data: [DONE]` |
 
 ---
@@ -136,15 +344,17 @@ Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI
 | Groq | `groq` |
 | Together AI | `together` |
 | Google Gemini | `google` |
-| Ollama / LM Studio / vLLM | `openai` + `base_url` |
+| Ollama / LM Studio / vLLM / NVIDIA | `openai` + `base_url` |
+| OpenRouter and other Anthropic-compatible APIs | `anthropic-compatible` + `base_url` (`/v1/messages` only) |
+| Your Claude subscription | built in, as `claude-subscription:<model>` (`/v1/messages` only) |
 
 ---
 
 ## Security Notes
 
-`llm-router` is intended for local use. It binds to a configurable port and is not hardened for public internet exposure.
+`llm-router` is intended for local use. It listens on `127.0.0.1` by default and is not hardened for public internet exposure.
 
-- `providers.yaml` must be gitignored. It contains literal API key values.
+- Keep `providers.yaml` and `.env` out of version control. Both are in `.gitignore`.
 - API keys are never logged. Log entries that reference a key use only its last 4 characters.
-- All incoming `Authorization` headers are accepted and ignored. No router-level authentication is enforced.
+- Every request needs the gateway key, in `x-gateway-key`. The OpenAI routes also accept it as a bearer token, so OpenAI clients can use it as their API key.
 

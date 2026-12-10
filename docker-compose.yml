@@ -1,0 +1,24 @@
+services:
+  router:
+    build: .
+    image: llm-router
+    restart: unless-stopped
+    ports:
+      # Reachable from this machine only. The router is not hardened for the internet.
+      - '127.0.0.1:${ROUTER_PORT:-28799}:28799'
+    environment:
+      # Empty: the router generates one in the data folder.
+      GATEWAY_KEY: ${GATEWAY_KEY:-}
+      # Fixed inside the container, whatever .env says. Change ROUTER_PORT to move it.
+      HOST: 0.0.0.0
+      PORT: 28799
+    env_file:
+      # Optional: values for any ${NAME} references used in the configuration.
+      - path: .env
+        required: false
+    volumes:
+      # The same database and secret key that `pnpm dev` uses.
+      - ${ROUTER_DATA:-./data}:/app/data
+    extra_hosts:
+      # For model servers on this machine, such as Ollama: use host.docker.internal as the host.
+      - 'host.docker.internal:host-gateway'

@@ -3,10 +3,10 @@ import type { ModelRegistry } from '../registry/model-registry'
 
 export function registerModelsRoute(app: FastifyInstance, registry: ModelRegistry, startupTime: number) {
   app.get('/v1/models', async (_request, reply) => {
-    const names = registry.getRouterNames()
+    const names = registry.getListedModels()
     return reply.send({
       object: 'list',
-      data: names.map(name => ({
+      data: names.map((name) => ({
         id: name,
         object: 'model',
         created: startupTime,
