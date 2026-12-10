@@ -5,7 +5,7 @@ import { InfoTip } from '@/components/info-tip'
 import { Button } from '@/components/ui/button'
 import { shortName } from '@/lib/draft'
 import { formatExact } from '@/lib/format'
-import type { ConfigModel, ConfigProvider, ModelInfo, Price } from '@/lib/types'
+import type { ConfigModel, ConfigProvider, ModelInfo, Price, SubscriptionInfo } from '@/lib/types'
 import { Field } from './field'
 import { fetchModelInfo } from './model-info'
 
@@ -24,11 +24,13 @@ const NO_PRICE: Price = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 export function ModelDialog({
   initial,
   provider,
+  subscription,
   onSave,
   onClose,
 }: {
   initial: ConfigModel
   provider: ConfigProvider
+  subscription?: SubscriptionInfo
   onSave: (model: ConfigModel) => Promise<Outcome>
   onClose: () => void
 }) {
@@ -74,7 +76,9 @@ export function ModelDialog({
   const market = provider.marketPricing ? (info?.market ?? null) : null
   const listedPrice = market?.price ?? info?.price ?? null
   const unknown = looked?.id === id && looked.ok && !listedPrice
-  const showPrices = pricing || unknown
+  // A plan has paid for its use, so prices only matter if estimates were asked for.
+  const covered = Boolean(subscription) && !provider.marketPricing
+  const showPrices = !covered && (pricing || unknown)
   const price = showPrices ? (model.price ?? listedPrice ?? NO_PRICE) : null
   const setPrice = (key: keyof Price, value: string) => {
     setPricing(true)
@@ -173,7 +177,9 @@ export function ModelDialog({
           </p>
         )}
       </div>
-      {showPrices ? (
+      {covered ? (
+        <p className="text-xs text-muted-foreground">Covered by your plan, so it counts as $0.</p>
+      ) : showPrices ? (
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 flex items-center gap-1.5 text-sm font-medium">
             Price per million tokens (USD)
@@ -232,51 +238,56 @@ export function ModelDialog({
           </p>
         )
       )}
-      <Field
-        label="Max output tokens"
-        type="number"
-        min={1}
-        value={model.maxOutputTokens ?? ''}
-        placeholder="No limit"
-        onChange={(e) => set({ maxOutputTokens: e.target.value ? Number(e.target.value) : null })}
-      />
-      {type === 'openai' && (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <span className="text-sm font-medium">Reasoning effort</span>
-            <InfoTip about="Reasoning effort">
-              How hard the model thinks before answering. Default sends nothing and lets the provider decide.
-            </InfoTip>
-          </div>
-          <Choice
-            label="Reasoning effort"
-            className="w-full"
-            value={effort || 'default'}
-            options={[{ value: 'default', label: 'Default' }, ...efforts.map((e) => ({ value: e, label: e }))]}
-            onChange={(next) => set({ reasoningEffort: next === 'default' ? null : next })}
+      {/* A subscription's requests pass through as the app wrote them, and its app lists its models. */}
+      {!subscription && (
+        <>
+          <Field
+            label="Max output tokens"
+            type="number"
+            min={1}
+            value={model.maxOutputTokens ?? ''}
+            placeholder="No limit"
+            onChange={(e) => set({ maxOutputTokens: e.target.value ? Number(e.target.value) : null })}
           />
-          <p className="text-xs text-muted-foreground">
-            {listed.length > 0
-              ? `Levels models.dev lists for ${info!.source}.`
-              : 'The catalog lists no levels for this model, so all are shown.'}
-            {unsendable.length > 0 && ` It also has ${unsendable.join(', ')}, which the router cannot send yet.`}
-          </p>
-        </div>
+          {type === 'openai' && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-medium">Reasoning effort</span>
+                <InfoTip about="Reasoning effort">
+                  How hard the model thinks before answering. Default sends nothing and lets the provider decide.
+                </InfoTip>
+              </div>
+              <Choice
+                label="Reasoning effort"
+                className="w-full"
+                value={effort || 'default'}
+                options={[{ value: 'default', label: 'Default' }, ...efforts.map((e) => ({ value: e, label: e }))]}
+                onChange={(next) => set({ reasoningEffort: next === 'default' ? null : next })}
+              />
+              <p className="text-xs text-muted-foreground">
+                {listed.length > 0
+                  ? `Levels models.dev lists for ${info!.source}.`
+                  : 'The catalog lists no levels for this model, so all are shown.'}
+                {unsendable.length > 0 && ` It also has ${unsendable.join(', ')}, which the router cannot send yet.`}
+              </p>
+            </div>
+          )}
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5 accent-primary"
+              checked={model.listed}
+              onChange={(e) => set({ listed: e.target.checked })}
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">List in the gateway&apos;s models</span>
+              <span className="text-xs text-muted-foreground">
+                Offers this model by itself to clients that ask for the model list. Fallback chains always are.
+              </span>
+            </span>
+          </label>
+        </>
       )}
-      <label className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          className="mt-0.5 accent-primary"
-          checked={model.listed}
-          onChange={(e) => set({ listed: e.target.checked })}
-        />
-        <span className="flex flex-col gap-0.5">
-          <span className="font-medium">List in the gateway&apos;s models</span>
-          <span className="text-xs text-muted-foreground">
-            Offers this model by itself to clients that ask for the model list. Fallback chains always are.
-          </span>
-        </span>
-      </label>
     </FormDialog>
   )
 }

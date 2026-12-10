@@ -107,6 +107,13 @@ export interface ConfigProvider {
   apiKey?: string | null
 }
 
+/** A provider type signed in to by its own app, so with no key or address to set. */
+export interface SubscriptionInfo {
+  type: string
+  label: string
+  client: string
+}
+
 export interface Chain {
   name: string
   targets: string[]
@@ -117,5 +124,6 @@ export interface ConfigResponse {
   providers: ConfigProvider[]
   routers: Chain[]
   providerTypes: string[]
+  subscriptions: SubscriptionInfo[]
   status: Array<{ provider: string; model: string; retryInMs: number }>
 }

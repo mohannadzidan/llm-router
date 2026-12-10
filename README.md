@@ -98,6 +98,16 @@ For `anthropic` and `anthropic-compatible` providers you can turn on **Forward c
 
 When you add or import a model, its name in the router is filled in from the provider's ID, such as `glm-5.3-flash` for `z-ai/glm-5.3-flash`; you can change it. The dashboard also looks up its context window (and, for `openai` providers, its reasoning efforts) in the public [models.dev](https://models.dev) catalog. The router downloads the whole catalog at most once a day and sends nothing about your setup. Values for a proxy come from other providers serving a model of the same name, so check them.
 
+### Claude subscription
+
+Under **Configuration**, add a provider of type **Claude subscription (Claude Code)** to name its models, put them in chains, set context windows and see their use. It has no key: Claude Code sends its own login with each request and the router stores nothing, so **use these models only from Claude Code**. The router does not check this: it passes on whatever login a request brings. **Fetch models** lists Anthropic's models from models.dev, which may include some your plan does not. `claude-*` requests reach your subscription whether or not you add it.
+
+Its use counts as $0. Turn on **Estimate at API prices** to see what it would have cost.
+
+The subscription is for your own use. Do not share this gateway so that others use your login.
+
+Each subscription is an adapter in `src/subscriptions/`, which is where another one would go.
+
 ### Estimated cost
 
 A model's price in US dollars per million tokens comes from models.dev, so there is nothing to enter for a model it knows. For one it does not know, the model dialog asks for the four prices (0 by default); you can also override a known price, for instance on a proxy that charges differently.
@@ -106,7 +116,7 @@ A request is priced when it is recorded, and a later price change does not rewri
 
 Some free tiers, such as NVIDIA's, are listed as $0. To see what the same use would cost when paid for, turn on **Price at market rates** on the provider: it takes the maker's price, or the one most other hosts ask. Requests already recorded at $0 are repriced; turning it off later does not undo that.
 
-These are estimates: long-context price tiers are ignored. Claude subscription requests are not priced. A `+` after a total means some requests in it have no price.
+These are estimates: long-context price tiers are ignored. A `+` after a total means some requests in it have no price.
 
 The catalog is kept in `data/models-catalog.json`, downloaded again only when it is over a day old and something needs it. If that download fails, the old copy is used.
 

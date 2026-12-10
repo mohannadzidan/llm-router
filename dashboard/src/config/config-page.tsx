@@ -8,6 +8,7 @@ import { PageHeader } from '@/layout/page-header'
 import { api, ApiError } from '@/lib/api'
 import {
   addModels,
+  SUBSCRIPTION,
   fillDetails,
   newChain,
   newModel,
@@ -73,6 +74,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
   const [open, setOpen] = useState<Open | null>(null)
   const { providers, routers: chains } = config
   const close = () => setOpen(null)
+  const subscriptionOf = (type: string) => config.subscriptions.find((s) => s.type === type)
 
   // Pauses come and go while the page is open, so they are asked for again and again.
   const paused = useApi<{ status: ConfigResponse['status'] }>('/api/breakers', 5000)
@@ -102,7 +104,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
   }
 
   const saveProviders = (next: ConfigProvider[], renames?: Map<string, string>) =>
-    save(next, reconcileChains(chains, next, renames))
+    save(next, reconcileChains(chains, next, renames, providers))
 
   const saveProvider = (index: number | undefined, provider: ConfigProvider) => {
     const before = index === undefined ? undefined : providers[index]
@@ -127,7 +129,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
   const removeProviders = (title: string, next: ConfigProvider[]) => (
     <FormDialog
       title={title}
-      description={effect(chains, reconcileChains(chains, next))}
+      description={effect(chains, reconcileChains(chains, next, new Map(), providers))}
       submitLabel="Remove"
       destructive
       onSubmit={() => saveProviders(next)}
@@ -142,7 +144,11 @@ function Editor({ initial }: { initial: ConfigResponse }) {
         return (
           <ProviderDialog
             initial={open.provider === undefined ? newProvider() : providers[open.provider]}
-            types={config.providerTypes}
+            // There is one login per app, so one already added is not offered again.
+            types={config.providerTypes.filter(
+              (type) => !subscriptionOf(type) || !providers.some((p, at) => p.type === type && at !== open.provider),
+            )}
+            subscriptions={config.subscriptions}
             onSave={(provider) => saveProvider(open.provider, provider)}
             onClose={close}
           />
@@ -152,6 +158,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
           <ModelDialog
             initial={open.model === undefined ? newModel() : providers[open.provider].models[open.model]}
             provider={providers[open.provider]}
+            subscription={subscriptionOf(providers[open.provider].type)}
             onSave={(model) => saveModel(open.provider, open.model, model)}
             onClose={close}
           />
@@ -161,13 +168,17 @@ function Editor({ initial }: { initial: ConfigResponse }) {
           <ChainDialog
             initial={open.chain === undefined ? newChain() : chains[open.chain]}
             options={targetOptions(providers)}
+            // Typing an ID is only needed while the subscription has no models of its own to pick.
+            canTypeClaude={!providers.some((p) => p.type === SUBSCRIPTION && p.models.length > 0)}
             onSave={(chain) => save(providers, put(chains, open.chain, chain))}
             onClose={close}
           />
         )
       case 'remove-provider':
         return removeProviders(
-          `Remove ${referenceOf(providers[open.provider])} and its key?`,
+          subscriptionOf(providers[open.provider].type)
+            ? `Remove ${subscriptionOf(providers[open.provider].type)!.label}?`
+            : `Remove ${referenceOf(providers[open.provider])} and its key?`,
           without(providers, open.provider),
         )
       case 'remove-model':
@@ -200,6 +211,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
           <ProviderCard
             key={provider.id}
             provider={provider}
+            subscription={subscriptionOf(provider.type)}
             breakers={breakers}
             onEdit={() => setOpen({ kind: 'provider', provider: at })}
             onRemove={() => setOpen({ kind: 'remove-provider', provider: at })}

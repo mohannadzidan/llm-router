@@ -1,5 +1,6 @@
 import fs from 'fs'
 import logger from '../logger'
+import { subscriptionOf, type SubscriptionAdapter } from '../subscriptions'
 import { DEFAULT_URLS } from './discover'
 import type { Price, ProviderName } from './types'
 
@@ -41,6 +42,12 @@ const HOSTS: Record<string, string> = {
 const MAKERS = ['openai', 'anthropic', 'google', 'mistral', 'deepseek', 'xai', 'zhipuai', 'moonshotai', 'alibaba']
 
 const hostOf = (url?: string) => (url && URL.canParse(url) ? new URL(url).hostname : undefined)
+
+/** The models a subscription's catalog entry lists, which is the nearest to asking it. */
+export const subscriptionModels = (catalog: Catalog, { catalogProvider, claims }: SubscriptionAdapter) =>
+  Object.keys(catalog[catalogProvider]?.models ?? {})
+    .filter(claims)
+    .toSorted()
 
 function priceIn({ cost }: Listed): Price | null {
   if (cost?.input === undefined || cost.output === undefined) return null
@@ -86,9 +93,12 @@ export function lookUp(
   provider: { type: ProviderName; baseUrl?: string | null },
   model: string,
 ): ModelInfo | null {
+  const subscription = subscriptionOf(provider.type)
   const host = hostOf(provider.baseUrl ?? DEFAULT_URLS[provider.type])
   const own =
-    (host && HOSTS[host]) || Object.keys(catalog).find((id) => host !== undefined && hostOf(catalog[id].api) === host)
+    subscription?.catalogProvider ||
+    (host && HOSTS[host]) ||
+    Object.keys(catalog).find((id) => host !== undefined && hostOf(catalog[id].api) === host)
 
   const info = (id: string, listed: Listed, exact: boolean): ModelInfo => ({
     name: listed.name ?? null,

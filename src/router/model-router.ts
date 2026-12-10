@@ -5,6 +5,7 @@ import type { Timeouts } from './deadline'
 import { openAiFormat } from '../adapter/stream'
 import { unavailable, withFallback } from './fallback'
 import logger from '../logger'
+import { subscriptionOf } from '../subscriptions'
 import { NO_TRACKING, type UsageRecorder, type Tracker } from '../usage/recorder'
 
 interface RouterError {
@@ -37,7 +38,7 @@ export async function route(
   if (all.length === 0) return error(400, `Unknown model: ${routerName}`, 'invalid_request_error')
 
   // Passthrough targets only speak the Anthropic format.
-  const targets = all.filter((m) => m.provider !== 'claude-subscription' && m.provider !== 'anthropic-compatible')
+  const targets = all.filter((m) => !subscriptionOf(m.provider) && m.provider !== 'anthropic-compatible')
   if (targets.length === 0) {
     return error(400, `Router '${routerName}' can only be used through /v1/messages`, 'invalid_request_error')
   }

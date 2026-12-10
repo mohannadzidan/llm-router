@@ -118,6 +118,23 @@ describe('shortName', () => {
   })
 })
 
+describe('subscription chains', () => {
+  const sub = { ...newProvider(), type: 'claude-subscription', models: [{ ...model, name: 'opus' }] }
+  const chains = [{ name: 'r', targets: ['claude-subscription:opus', 'claude-subscription:claude-x'] }]
+
+  it('drops or follows a configured model, and keeps one named directly', () => {
+    expect(reconcileChains(chains, [{ ...sub, models: [] }], new Map(), [sub])[0].targets).toEqual([
+      'claude-subscription:claude-x',
+    ])
+    const renamed = { ...sub, models: [{ ...model, name: 'big' }] }
+    const renames = new Map([['claude-subscription:opus', 'claude-subscription:big']])
+    expect(reconcileChains(chains, [renamed], renames, [sub])[0].targets).toEqual([
+      'claude-subscription:big',
+      'claude-subscription:claude-x',
+    ])
+  })
+})
+
 describe('chains', () => {
   it('lists each reference once', () => {
     expect(targetOptions([provider, provider, { ...provider, name: null }])).toEqual(['nv:m', 'openai:m'])

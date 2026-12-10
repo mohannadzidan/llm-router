@@ -1,4 +1,14 @@
-export const PROVIDERS = ['openai', 'anthropic', 'groq', 'together', 'google', 'anthropic-compatible'] as const
+import { SUBSCRIPTION_TYPES } from '../subscriptions'
+
+export const PROVIDERS = [
+  'openai',
+  'anthropic',
+  'groq',
+  'together',
+  'google',
+  'anthropic-compatible',
+  ...SUBSCRIPTION_TYPES,
+] as const
 
 export type ProviderName = (typeof PROVIDERS)[number]
 
@@ -6,7 +16,8 @@ export interface ProviderEntry {
   provider: ProviderName
   /** Prefix for router references, to tell apart entries of the same provider type. */
   name?: string
-  api_key: string
+  /** Left out for a subscription, whose login stays with its app. */
+  api_key?: string
   models: string[]
   base_url?: string
   /** anthropic-compatible only: how the key is sent. */

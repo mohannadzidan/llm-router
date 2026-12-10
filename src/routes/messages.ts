@@ -15,18 +15,20 @@ import type { Timeouts } from '../router/deadline'
 import { unavailable, withFallback } from '../router/fallback'
 import { disconnectSignal } from './disconnect'
 import logger from '../logger'
+import { claimedBy, subscriptionOf, SUBSCRIPTION_TYPES } from '../subscriptions'
 import { NO_TRACKING, sessionIdOf, type Tracker, type UsageRecorder } from '../usage/recorder'
 
-const PASSTHROUGH = new Set(['claude-subscription', 'anthropic', 'anthropic-compatible'])
+const PASSTHROUGH = new Set(['anthropic', 'anthropic-compatible', ...SUBSCRIPTION_TYPES])
 
 const apiError = (reply: FastifyReply, status: number, type: string, message: string) =>
   reply.code(status).send({ type: 'error', error: { type, message } })
 
-/** A configured router wins; any other Claude model goes to the caller's own subscription. */
+/** A configured router wins; a model a subscription claims goes to the caller's own. */
 function targetsFor(registry: ModelRegistry, model: string): Model[] {
   const routed = registry.getModelsForRouter(model)
   if (routed.length > 0) return routed
-  return model.startsWith('claude-') ? [registry.subscription(model)] : []
+  const subscription = claimedBy(model)
+  return subscription ? [registry.subscription(subscription.type, model)] : []
 }
 
 /** For providers with their own API format: translate the request, then the answer back. */
@@ -99,10 +101,13 @@ export function registerMessagesRoute(
     if (targets.length === 0) {
       return apiError(reply, 400, 'invalid_request_error', `Unknown model: ${body.model}`)
     }
-    if (!request.headers.authorization) {
-      targets = targets.filter((m) => m.provider !== 'claude-subscription')
+    // A subscription can only answer the app that brought its login.
+    const signedOut = targets.find((m) => subscriptionOf(m.provider)?.hasLogin(request.headers) === false)
+    if (signedOut) {
+      targets = targets.filter((m) => subscriptionOf(m.provider)?.hasLogin(request.headers) !== false)
       if (targets.length === 0) {
-        return apiError(reply, 401, 'authentication_error', 'No Claude login on the request')
+        const { label, client } = subscriptionOf(signedOut.provider)!
+        return apiError(reply, 401, 'authentication_error', `No ${label} login on the request: sign in to ${client}`)
       }
     }
 

@@ -4,7 +4,7 @@ import { FormDialog, type Outcome } from '@/components/form-dialog'
 import { Label } from '@/components/ui/label'
 import { needsKeyAgain } from '@/lib/destination'
 import { referenceOf } from '@/lib/draft'
-import type { ConfigProvider } from '@/lib/types'
+import type { ConfigProvider, SubscriptionInfo } from '@/lib/types'
 import { Field } from './field'
 import { HeaderFields } from './header-fields'
 
@@ -15,22 +15,29 @@ const PASSTHROUGH_TYPES = new Set(['anthropic', 'anthropic-compatible'])
 export function ProviderDialog({
   initial,
   types,
+  subscriptions,
   onSave,
   onClose,
 }: {
   initial: ConfigProvider
   types: string[]
+  subscriptions: SubscriptionInfo[]
   onSave: (provider: ConfigProvider) => Promise<Outcome>
   onClose: () => void
 }) {
   const [provider, setProvider] = useState(initial)
   const set = (changes: Partial<ConfigProvider>) => setProvider({ ...provider, ...changes })
   const existing = initial.id !== undefined
-  const rekey = existing && needsKeyAgain(initial, provider)
+  const subscription = subscriptions.find((s) => s.type === provider.type)
+  const rekey = existing && !subscription && needsKeyAgain(initial, provider)
+  const labelOf = (type: string) => {
+    const known = subscriptions.find((s) => s.type === type)
+    return known ? `${known.label} (${known.client})` : type
+  }
 
   return (
     <FormDialog
-      title={existing ? `Edit ${referenceOf(initial)}` : 'Add provider'}
+      title={existing ? `Edit ${subscription?.label ?? referenceOf(initial)}` : 'Add provider'}
       description={existing ? undefined : 'Save it, then add or fetch its models.'}
       disabled={rekey && !provider.apiKey?.trim()}
       onSubmit={() => onSave(provider)}
@@ -42,7 +49,7 @@ export function ProviderDialog({
           label="Provider type"
           className="w-full"
           value={provider.type}
-          options={types.map((t) => ({ value: t, label: t }))}
+          options={types.map((t) => ({ value: t, label: labelOf(t) }))}
           onChange={(type) =>
             set({
               type,
@@ -55,12 +62,19 @@ export function ProviderDialog({
           }
         />
       </div>
-      <Field
-        label="Name (optional)"
-        value={provider.name ?? ''}
-        placeholder={provider.type}
-        onChange={(e) => set({ name: e.target.value })}
-      />
+      {subscription ? (
+        <p className="text-sm text-muted-foreground">
+          Uses the login you already have in {subscription.client}: it travels with each request, and the router stores
+          nothing. Use these models only from {subscription.client}, with your own login.
+        </p>
+      ) : (
+        <Field
+          label="Name (optional)"
+          value={provider.name ?? ''}
+          placeholder={provider.type}
+          onChange={(e) => set({ name: e.target.value })}
+        />
+      )}
       {BASE_URL_TYPES.has(provider.type) && (
         <Field
           label="Base URL"
@@ -92,10 +106,11 @@ export function ProviderDialog({
           onChange={(e) => set({ marketPricing: e.target.checked })}
         />
         <span className="flex flex-col gap-0.5">
-          <span className="font-medium">Price at market rates</span>
+          <span className="font-medium">{subscription ? 'Estimate at API prices' : 'Price at market rates'}</span>
           <span className="text-xs text-muted-foreground">
-            For free tiers such as NVIDIA's: estimate costs at what the model's maker charges, or other hosts if the
-            maker lists nothing. A price set on a model still wins.
+            {subscription
+              ? 'Your plan covers this use, so it counts as $0. Tick to see what it would have cost on the API.'
+              : "For free tiers such as NVIDIA's: estimate costs at what the model's maker charges, or other hosts if the maker lists nothing. A price set on a model still wins."}
           </span>
         </span>
       </label>
@@ -116,16 +131,20 @@ export function ProviderDialog({
           </span>
         </label>
       )}
-      {rekey && <p className="text-sm text-destructive">This sends requests to another host, so enter its key.</p>}
-      <Field
-        label={existing ? 'Replace key' : 'API key'}
-        type="password"
-        autoComplete="off"
-        value={provider.apiKey ?? ''}
-        placeholder={existing && !rekey ? 'Leave empty to keep' : 'Key or ${NAME_API_KEY}'}
-        onChange={(e) => set({ apiKey: e.target.value })}
-      />
-      <HeaderFields headers={provider.headers} onChange={(headers) => set({ headers })} />
+      {!subscription && (
+        <>
+          {rekey && <p className="text-sm text-destructive">This sends requests to another host, so enter its key.</p>}
+          <Field
+            label={existing ? 'Replace key' : 'API key'}
+            type="password"
+            autoComplete="off"
+            value={provider.apiKey ?? ''}
+            placeholder={existing && !rekey ? 'Leave empty to keep' : 'Key or ${NAME_API_KEY}'}
+            onChange={(e) => set({ apiKey: e.target.value })}
+          />
+          <HeaderFields headers={provider.headers} onChange={(headers) => set({ headers })} />
+        </>
+      )}
     </FormDialog>
   )
 }

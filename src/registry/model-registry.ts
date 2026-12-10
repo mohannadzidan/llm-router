@@ -1,3 +1,4 @@
+import { subscriptionOf } from '../subscriptions'
 import { lookUp, marketPrice, type ModelCatalog } from '../config/catalog'
 import type { Price, Config, ProviderName } from '../config/types'
 import { CircuitBreaker } from '../health/circuit-breaker'
@@ -5,7 +6,7 @@ import { CircuitBreaker } from '../health/circuit-breaker'
 export interface Model {
   /** Prefix used by router references; the provider name unless overridden. */
   name: string
-  provider: ProviderName | 'claude-subscription'
+  provider: ProviderName
   /** Name used in router references. */
   model: string
   /** Name sent to the provider. */
@@ -26,6 +27,8 @@ export const hiddenFor = ({ apiKey, headers = {} }: Model) => ({
   headers: Object.keys(headers),
 })
 
+const COVERED: Price = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+
 export class ModelRegistry {
   private routerMap: Map<string, Model[]> = new Map()
   private instances: Map<string, Model> = new Map()
@@ -34,6 +37,8 @@ export class ModelRegistry {
   catalog?: ModelCatalog
   private listed: string[] = []
   private prices = new Map<string, Price>()
+  /** Subscriptions whose use is to be priced as if it were paid for. */
+  private estimated = new Set<string>()
   private readonly subscriptionModels: Map<string, Model> = new Map()
 
   constructor(
@@ -63,7 +68,7 @@ export class ModelRegistry {
           provider: entry.provider,
           model: modelId,
           upstreamModel: entry.model_map?.[modelId] ?? modelId,
-          apiKey: entry.api_key,
+          apiKey: entry.api_key ?? '',
           baseUrl: entry.base_url,
           auth: entry.auth,
           forwardClientHeaders: entry.forward_client_headers,
@@ -83,13 +88,15 @@ export class ModelRegistry {
     for (const router of config.routers) {
       const models = router.models.flatMap((ref) => {
         const [prefix, ...rest] = ref.split(':')
-        if (prefix === 'claude-subscription') return [this.subscription(rest.join(':'))]
-        return modelInstances.get(ref) ?? []
+        const configured = modelInstances.get(ref)
+        if (configured) return configured
+        return subscriptionOf(prefix) ? [this.unconfigured(prefix, rest.join(':'))] : []
       })
       routerMap.set(router.name, models)
     }
 
     this.byReference = modelInstances
+    this.estimated = new Set(config.providers.filter((p) => p.market_pricing).map((p) => p.provider))
     this.prices = new Map(
       config.providers.flatMap((entry) =>
         entry.models.flatMap((id) => {
@@ -108,18 +115,21 @@ export class ModelRegistry {
     this.routerMap = routerMap
   }
 
-  /** The built-in target that uses the caller's own Claude login. */
-  subscription(model: string): Model {
-    let instance = this.subscriptionModels.get(model)
+  /** The target using the caller's own login: the configured one for this model, if any. */
+  subscription(type: string, model: string): Model {
+    const configured = [...this.byReference.values()]
+      .map((keys) => keys[0])
+      .find((m) => m.provider === type && (m.upstreamModel === model || m.model === model))
+    return configured ?? this.unconfigured(type, model)
+  }
+
+  private unconfigured(type: string, model: string): Model {
+    const key = `${type}:${model}`
+    let instance = this.subscriptionModels.get(key)
     if (!instance) {
-      instance = {
-        name: 'claude-subscription',
-        provider: 'claude-subscription',
-        model,
-        upstreamModel: model,
-        apiKey: '',
-      }
-      this.subscriptionModels.set(model, instance)
+      const provider = type as ProviderName
+      instance = { name: type, provider, model, upstreamModel: model, apiKey: '' }
+      this.subscriptionModels.set(key, instance)
     }
     return instance
   }
@@ -148,8 +158,10 @@ export class ModelRegistry {
 
   /** The price set on the model, else the catalog's: the market's, if the provider asks for that. */
   priceOf({ name, model, provider, baseUrl, upstreamModel, marketPricing }: Model): Price | undefined {
+    // A subscription's use costs nothing extra, unless asked what it would have.
+    if (subscriptionOf(provider) && !this.estimated.has(provider)) return COVERED
     const set = this.prices.get(`${name}:${model}`)
-    if (set || provider === 'claude-subscription') return set
+    if (set) return set
     const catalog = this.catalog?.peek()
     if (!catalog) return undefined
     const market = marketPricing ? marketPrice(catalog, upstreamModel)?.price : undefined
@@ -162,6 +174,7 @@ export class ModelRegistry {
    */
   priceForRecorded(provider: string, model: string): Price | undefined {
     const known = [...this.byReference.values()].map((keys) => keys[0]).filter((m) => m.name === provider)
+    if (subscriptionOf(provider)) return this.priceOf(this.subscription(provider, model))
     const target =
       known.find((m) => m.model === model) ??
       known.find((m) => m.upstreamModel === model) ??

@@ -1,7 +1,20 @@
 import { z } from 'zod'
+import { subscriptionOf } from '../subscriptions'
 import { PROVIDERS } from './types'
 
 export const SUBSCRIPTION = 'claude-subscription'
+
+/** A subscription's connection is its app's, so none of these can be set for one. */
+const ONLY_WITH_A_KEY = [
+  'name',
+  'api_key',
+  'base_url',
+  'auth',
+  'forward_client_headers',
+  'headers',
+  'max_output_tokens',
+  'reasoning_effort',
+] as const
 
 const text = z.string('must be text').min(1, 'must not be empty')
 
@@ -52,7 +65,7 @@ export const providerSchema = (env: NodeJS.ProcessEnv, minModels = 1) =>
       name: text
         .refine((name) => !name.includes(':') && name !== SUBSCRIPTION, `must not contain ":" or be "${SUBSCRIPTION}"`)
         .optional(),
-      api_key: fromEnv(env),
+      api_key: fromEnv(env).optional(),
       models: z.array(text, 'must be a list').min(minModels, 'must not be empty'),
       base_url: fromEnv(env).optional(),
       auth: z.enum(['bearer', 'x-api-key'], 'must be "bearer" or "x-api-key"').optional(),
@@ -65,6 +78,14 @@ export const providerSchema = (env: NodeJS.ProcessEnv, minModels = 1) =>
     })
     .superRefine((entry, context) => {
       const fail = (message: string) => context.addIssue({ code: 'custom', message })
+      const subscription = subscriptionOf(entry.provider)
+      if (subscription) {
+        for (const field of ONLY_WITH_A_KEY) {
+          if (entry[field] !== undefined) fail(`${field} does not apply to ${entry.provider}`)
+        }
+        return
+      }
+      if (entry.api_key === undefined) fail('api_key is required')
       const compatible = entry.provider === 'anthropic-compatible'
       if (entry.base_url !== undefined && !compatible && entry.provider !== 'openai') {
         fail('base_url is only valid for openai and anthropic-compatible providers')

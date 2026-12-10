@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { referenceOf, type Known } from '@/lib/draft'
 import { formatCompact } from '@/lib/format'
-import type { ConfigProvider } from '@/lib/types'
+import type { ConfigProvider, SubscriptionInfo } from '@/lib/types'
 import { handleAuthError } from '@/lib/use-api'
 import { ModelImport } from './model-import'
 import { fetchModelInfo } from './model-info'
@@ -15,6 +15,7 @@ import type { Outcome } from '@/components/form-dialog'
 
 export function ProviderCard({
   provider,
+  subscription,
   breakers,
   onEdit,
   onRemove,
@@ -25,6 +26,7 @@ export function ProviderCard({
   onFill,
 }: {
   provider: ConfigProvider
+  subscription?: SubscriptionInfo
   breakers: Breakers
   onEdit: () => void
   onRemove: () => void
@@ -58,28 +60,46 @@ export function ProviderCard({
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          {reference}
-          <Badge variant="secondary">{provider.type}</Badge>
+          {subscription?.label ?? reference}
+          <Badge variant="secondary">{subscription ? 'subscription' : provider.type}</Badge>
           {provider.headers.length > 0 && (
             <Badge variant="outline">
               {provider.headers.length} custom {provider.headers.length === 1 ? 'header' : 'headers'}
             </Badge>
           )}
           {provider.forwardClientHeaders && <Badge variant="outline">forwards client headers</Badge>}
-          {provider.marketPricing && <Badge variant="outline">market prices</Badge>}
+          {provider.marketPricing && (
+            <Badge variant="outline">{subscription ? 'estimated at API prices' : 'market prices'}</Badge>
+          )}
         </CardTitle>
         <CardDescription className="break-all">
-          {provider.baseUrl && <>{provider.baseUrl} · </>}
-          Key <span className="font-mono">{key}</span>
-          {provider.keyReadable === false && (
-            <span className="text-destructive"> · This key can't be read. Enter it again.</span>
+          {subscription ? (
+            `Uses your ${subscription.client} login. The router stores no credential.`
+          ) : (
+            <>
+              {provider.baseUrl && <>{provider.baseUrl} · </>}
+              Key <span className="font-mono">{key}</span>
+              {provider.keyReadable === false && (
+                <span className="text-destructive"> · This key can't be read. Enter it again.</span>
+              )}
+            </>
           )}
         </CardDescription>
         <CardAction className="flex gap-1">
-          <Button variant="ghost" size="icon-sm" aria-label={`Edit provider ${reference}`} onClick={onEdit}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Edit provider ${subscription?.label ?? reference}`}
+            onClick={onEdit}
+          >
             <RiPencilLine />
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Remove provider ${reference}`} onClick={onRemove}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Remove provider ${subscription?.label ?? reference}`}
+            onClick={onRemove}
+          >
             <RiDeleteBinLine />
           </Button>
         </CardAction>

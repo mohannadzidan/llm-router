@@ -7,6 +7,7 @@ import logger from '../logger'
 import { ConfigError, readConfigFiles, retireConfigFiles, validateConfig } from './loader'
 import { type Price, PROVIDERS, type Config, type ProviderEntry, type ProviderName } from './types'
 import { sameDestination, type DiscoveryTarget } from './discover'
+import { subscriptionOf, SUBSCRIPTIONS } from '../subscriptions'
 
 /** Environment variables the dashboard may point a provider at. */
 const KEY_VARIABLE = /^\$\{(?!GATEWAY_KEY\})[A-Za-z_]\w*_(KEY|TOKEN)(_\d+)?\}$/
@@ -114,7 +115,7 @@ function toRaw(entry: Stored) {
   const modelMap = Object.fromEntries(entry.models.filter((m) => m.upstreamName).map((m) => [m.name, m.upstreamName]))
   return {
     provider: entry.type,
-    api_key: entry.key,
+    ...(entry.key && { api_key: entry.key }),
     models: entry.models.map((m) => m.name),
     ...(entry.name && { name: entry.name }),
     ...(entry.baseUrl && { base_url: entry.baseUrl }),
@@ -125,6 +126,18 @@ function toRaw(entry: Stored) {
     ...(Object.keys(modelMap).length > 0 && { model_map: modelMap }),
   }
 }
+
+/** A subscription has no connection of its own to configure, whatever was sent for one. */
+const withoutConnection = (entry: Stored): Stored => ({
+  ...entry,
+  name: null,
+  baseUrl: null,
+  auth: null,
+  forwardClientHeaders: false,
+  headers: [],
+  key: '',
+  models: entry.models.map((m) => ({ ...m, maxOutputTokens: null, reasoningEffort: null, listed: false })),
+})
 
 export class ConfigStore {
   constructor(
@@ -197,7 +210,7 @@ export class ConfigStore {
       forwardClientHeaders: p.forward_client_headers ?? false,
       marketPricing: p.market_pricing ?? false,
       headers: Object.entries<string>(p.headers ?? {}).map(([name, value]) => ({ name, value })),
-      key: p.api_key,
+      key: p.api_key ?? '',
       models: (p.models as string[]).map((name) => ({
         name,
         upstreamName: p.model_map?.[name] ?? null,
@@ -228,10 +241,10 @@ export class ConfigStore {
     const rows = this.rows()
     const raw = rows.map((row) => {
       const key = this.storedKey(row)
-      if (key === undefined) {
+      if (key === undefined && !subscriptionOf(row.type)) {
         logger.warn({ provider: row.name ?? row.type }, 'Stored key cannot be decrypted: enter it again')
       }
-      return toRaw({ ...row, key: key ?? UNREADABLE_KEY })
+      return toRaw({ ...row, key: subscriptionOf(row.type) ? '' : (key ?? UNREADABLE_KEY) })
     })
     const config = validateConfig(
       raw,
@@ -271,7 +284,7 @@ export class ConfigStore {
         headers: row.headers,
         keyReference: row.keyReference,
         keyPreview: row.keyReference ? keyPreview(this.env[row.keyReference.slice(2, -1)] ?? '') : row.keyPreview,
-        keyReadable: this.storedKey(row) !== undefined,
+        keyReadable: Boolean(subscriptionOf(row.type)) || this.storedKey(row) !== undefined,
         models: row.models.map((m) => ({
           name: m.name,
           upstreamName: m.upstreamName,
@@ -321,18 +334,19 @@ export class ConfigStore {
     const entries = document.providers.map((p, i): Stored => {
       const existing = p.id ? current.get(p.id) : undefined
       const label = `providers[${i}]`
-      let key = p.apiKey ?? undefined
+      const subscription = subscriptionOf(p.type)
+      let key = subscription ? undefined : (p.apiKey ?? undefined)
 
       if (key !== undefined) {
         if (isReference(key) && !KEY_VARIABLE.test(key)) {
           errors.push(`${label}: a reference must name a variable ending in _KEY or _TOKEN`)
         }
-      } else if (existing) {
+      } else if (existing && !subscription) {
         // Otherwise a different server would receive a key its owner meant for another.
         if (!sameDestination(existing, p)) errors.push(`${label}: enter the key again to send it to a different host`)
         key = this.storedKey(existing)
       }
-      if (key === undefined) errors.push(`${label}: a key is required`)
+      if (key === undefined && !subscription) errors.push(`${label}: a key is required`)
       if (p.baseUrl && isReference(p.baseUrl) && p.baseUrl !== existing?.baseUrl) {
         errors.push(`${label}: enter the base URL itself, not a reference`)
       }
@@ -345,7 +359,7 @@ export class ConfigStore {
       const names = p.models.map((m) => m.name)
       if (new Set(names).size !== names.length) errors.push(`${label}: a model is listed twice`)
 
-      return {
+      const entry: Stored = {
         type: p.type,
         name: p.name ?? null,
         baseUrl: p.baseUrl ?? null,
@@ -364,7 +378,13 @@ export class ConfigStore {
           listed: m.listed ?? false,
         })),
       }
+      return subscription ? withoutConnection(entry) : entry
     })
+
+    for (const { type, label } of SUBSCRIPTIONS) {
+      // There is one login per app, so a second entry would be the same one again.
+      if (entries.filter((e) => e.type === type).length > 1) errors.push(`${label} is already added`)
+    }
 
     // Chains name a provider by this, so two different services must not share it.
     const addresses = new Map<string, string>()
@@ -411,9 +431,9 @@ export class ConfigStore {
           forwardClientHeaders: entry.forwardClientHeaders,
           marketPricing: entry.marketPricing,
           headersEncrypted: entry.headers.length > 0 ? this.secrets.seal(JSON.stringify(entry.headers)) : null,
-          keyEncrypted: reference ? null : this.secrets.seal(entry.key),
+          keyEncrypted: reference || !entry.key ? null : this.secrets.seal(entry.key),
           keyReference: reference ? entry.key : null,
-          keyPreview: reference ? null : keyPreview(entry.key),
+          keyPreview: reference || !entry.key ? null : keyPreview(entry.key),
         })
         .returning({ id: providers.id })
         .get()

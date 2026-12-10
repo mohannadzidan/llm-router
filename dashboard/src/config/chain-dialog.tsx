@@ -12,11 +12,13 @@ import { Field } from './field'
 export function ChainDialog({
   initial,
   options,
+  canTypeClaude,
   onSave,
   onClose,
 }: {
   initial: Chain
   options: string[]
+  canTypeClaude: boolean
   onSave: (chain: Chain) => Promise<Outcome>
   onClose: () => void
 }) {
@@ -101,23 +103,25 @@ export function ChainDialog({
       ) : (
         <p className="text-sm text-muted-foreground">Every configured model is in this chain.</p>
       )}
-      <div className="flex gap-2">
-        <Input
-          aria-label="Claude model on your subscription"
-          placeholder="claude-… on your subscription"
-          value={claude}
-          onChange={(e) => setClaude(e.target.value)}
-          // Enter adds the model rather than saving the chain.
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter') return
-            e.preventDefault()
-            addClaude()
-          }}
-        />
-        <Button type="button" variant="outline" onClick={addClaude}>
-          Add
-        </Button>
-      </div>
+      {canTypeClaude && (
+        <div className="flex gap-2">
+          <Input
+            aria-label="Claude model on your subscription"
+            placeholder="claude-… on your subscription"
+            value={claude}
+            onChange={(e) => setClaude(e.target.value)}
+            // Enter adds the model rather than saving the chain.
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              addClaude()
+            }}
+          />
+          <Button type="button" variant="outline" onClick={addClaude}>
+            Add
+          </Button>
+        </div>
+      )}
     </FormDialog>
   )
 }

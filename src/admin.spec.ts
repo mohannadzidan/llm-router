@@ -2,12 +2,14 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { describe, it, expect, afterEach } from 'vitest'
-import { buildApp } from './app'
+import { buildApp, type AppOptions } from './app'
+import { ModelCatalog } from './config/catalog'
 import { ConfigStore } from './config/store'
 import { openDatabase } from './db'
 import { keyPreview, loadSecretKey, secretBox } from './db/secrets'
 import { ModelRegistry } from './registry/model-registry'
 import { databaseRecorder } from './usage/recorder'
+import * as queries from './usage/queries'
 import { KEY } from './testing/app'
 import { chatCompletion, failure, startFakeProvider, type Behavior, type FakeProvider } from './testing/fake-provider'
 
@@ -36,7 +38,12 @@ const yamlFor = (url: string, key = API_KEY) => ({
   routers: `- {name: r, models: ["nv:m"]}\n`,
 })
 
-function setup(files: { providers: string; routers: string }, env: NodeJS.ProcessEnv = {}, dir = tempDir()) {
+function setup(
+  files: { providers: string; routers: string },
+  env: NodeJS.ProcessEnv = {},
+  dir = tempDir(),
+  options: Partial<AppOptions> = {},
+) {
   fs.writeFileSync(path.join(dir, 'providers.yaml'), files.providers)
   fs.writeFileSync(path.join(dir, 'routers.yaml'), files.routers)
   const file = path.join(dir, 'data', 'router.db')
@@ -44,7 +51,7 @@ function setup(files: { providers: string; routers: string }, env: NodeJS.Proces
   const store = new ConfigStore(db, secretBox(loadSecretKey(path.join(dir, 'data', 'secret.key'))), env)
   store.importOnce(dir)
   const registry = new ModelRegistry(store.toConfig())
-  const app = buildApp(registry, { gatewayKey: KEY, usage: databaseRecorder(db), admin: { db, store } })
+  const app = buildApp(registry, { gatewayKey: KEY, usage: databaseRecorder(db), admin: { db, store }, ...options })
   cleanup.push(() => app.close())
 
   const call = (method: 'GET' | 'PUT' | 'POST', url: string, payload?: object) =>
@@ -324,5 +331,111 @@ describe('access to the API', () => {
     const { app } = setup(yamlFor('http://127.0.0.1:1'))
     const res = await app.inject({ method: 'GET', url })
     expect(res.statusCode).toBe(401)
+  })
+})
+
+describe('subscription providers', () => {
+  const listing = {
+    anthropic: {
+      name: 'Anthropic',
+      models: {
+        'claude-opus-5-5': { limit: { context: 1_000_000 }, cost: { input: 4, output: 20 } },
+        'claude-haiku-5-5': { limit: { context: 200_000 }, cost: { input: 1, output: 5 } },
+        'not-a-claude': {},
+      },
+    },
+  }
+
+  async function withCatalog() {
+    const catalog = await start(() => ({ kind: 'json', body: listing }))
+    const upstream = await start(() => ({
+      kind: 'json',
+      body: { type: 'message', usage: { input_tokens: 1_000_000, output_tokens: 0 } },
+    }))
+    const app = setup({ providers: '[]', routers: '[]' }, {}, tempDir(), {
+      catalog: new ModelCatalog(catalog.url),
+      anthropicUrl: upstream.url,
+    })
+    const add = async (extra: object = {}) => {
+      const document = await app.document()
+      const provider = {
+        type: 'claude-subscription',
+        models: [{ name: 'opus', upstreamName: 'claude-opus-5-5' }],
+        ...extra,
+      }
+      return app.call('PUT', '/api/config', {
+        ...document,
+        providers: [...document.providers, provider],
+        routers: [{ name: 'smart', targets: ['claude-subscription:opus'] }],
+      })
+    }
+    const ask = (model: string, headers: Record<string, string> = { authorization: 'Bearer sk-ant-oat-login' }) =>
+      app.app.inject({
+        method: 'POST',
+        url: '/v1/messages',
+        headers: { 'x-gateway-key': KEY, 'anthropic-beta': 'oauth-2025-04-20', ...headers },
+        payload: { model, messages: [] },
+      })
+    const costs = () => queries.requests(app.db, undefined, {}, { limit: 10, offset: 0 }).requests.map((r) => r.costUsd)
+    return { ...app, upstream, add, ask, costs }
+  }
+
+  it('is added without a key, and keeps none of the connection settings', async () => {
+    const { add } = await withCatalog()
+    const res = await add({ apiKey: 'ignored-key', name: 'mine', headers: [{ name: 'X-A', value: 'b' }] })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().providers[0]).toMatchObject({ name: null, keyPreview: null, keyReadable: true, headers: [] })
+    expect(res.json().subscriptions).toEqual([
+      { type: 'claude-subscription', label: 'Claude subscription', client: 'Claude Code' },
+    ])
+  })
+
+  it('refuses a second one', async () => {
+    const { add } = await withCatalog()
+    await add()
+    const res = await add()
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error.errors).toContain('Claude subscription is already added')
+  })
+
+  it("lists its models from the catalog, since the login is the app's", async () => {
+    const { call } = await withCatalog()
+    const res = await call('POST', '/api/providers/models', { type: 'claude-subscription' })
+    expect(res.json()).toEqual({ models: ['claude-haiku-5-5', 'claude-opus-5-5'] })
+  })
+
+  it("sends the app's own login to the configured model, by chain or by ID", async () => {
+    const { add, ask, upstream, costs } = await withCatalog()
+    await add()
+    for (const model of ['smart', 'claude-opus-5-5']) expect((await ask(model)).statusCode).toBe(200)
+
+    for (const seen of upstream.seen) {
+      expect(seen.headers.authorization).toBe('Bearer sk-ant-oat-login')
+      expect(seen.headers['anthropic-beta']).toBe('oauth-2025-04-20')
+      expect(seen.headers['x-gateway-key']).toBeUndefined()
+      expect(seen.body.model).toBe('claude-opus-5-5')
+    }
+    // The plan has paid for it.
+    expect(costs()).toEqual([0, 0])
+  })
+
+  it('estimates what it would have cost when asked to, earlier requests included', async () => {
+    const { add, ask, costs, document, call } = await withCatalog()
+    await add()
+    await ask('smart')
+    const next = await document()
+    next.providers[0].marketPricing = true
+    await call('PUT', '/api/config', next)
+    await ask('smart')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(costs()).toEqual([4, 4])
+  })
+
+  it('says to sign in when no login comes with the request', async () => {
+    const { add, ask } = await withCatalog()
+    await add()
+    const res = await ask('smart', {})
+    expect(res.statusCode).toBe(401)
+    expect(res.json().error.message).toBe('No Claude subscription login on the request: sign in to Claude Code')
   })
 })

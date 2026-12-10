@@ -2,7 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
 import { z } from 'zod'
-import { providerSchema, routerSchema, SUBSCRIPTION } from './schema'
+import { providerSchema, routerSchema } from './schema'
+import { subscriptionOf } from '../subscriptions'
 import logger from '../logger'
 import type { Config } from './types'
 
@@ -54,9 +55,9 @@ export function validateConfig(
       const [prefix, ...rest] = ref.split(':')
       const model = rest.join(':')
       const found =
-        prefix === SUBSCRIPTION
-          ? model.startsWith('claude-')
-          : providers.some((p) => (p.name ?? p.provider) === prefix && p.models.includes(model))
+        providers.some((p) => (p.name ?? p.provider) === prefix && p.models.includes(model)) ||
+        // A subscription's own models need no entry.
+        Boolean(subscriptionOf(prefix)?.claims(model))
       if (!found) errors.push(`routers: model reference "${ref}" not found in any provider`)
     }
   }

@@ -92,9 +92,16 @@ export const referenceOf = (provider: ConfigProvider) => provider.name?.trim() |
  * Keeps fallback chains valid after providers or models change: renamed models are
  * followed, removed ones are dropped, and a chain left with none is removed.
  */
-export function reconcileChains(chains: Chain[], providers: ConfigProvider[], renames = new Map<string, string>()) {
+export function reconcileChains(
+  chains: Chain[],
+  providers: ConfigProvider[],
+  renames = new Map<string, string>(),
+  before: ConfigProvider[] = [],
+) {
   const available = new Set(targetOptions(providers))
-  const exists = (ref: string) => available.has(ref) || ref.startsWith(`${SUBSCRIPTION}:`)
+  const configured = new Set(targetOptions(before))
+  // A subscription's models can be named without an entry, unless this one had one that is now gone.
+  const exists = (ref: string) => available.has(ref) || (ref.startsWith(`${SUBSCRIPTION}:`) && !configured.has(ref))
   return chains.flatMap((chain) => {
     const targets = chain.targets.flatMap((ref) => {
       // Several keys of one provider share a reference, so the old one may still stand.

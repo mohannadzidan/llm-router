@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
-import { filledHeaders, type Known } from '@/lib/draft'
+import { filledHeaders, SUBSCRIPTION, type Known } from '@/lib/draft'
 import type { ConfigProvider } from '@/lib/types'
 import { handleAuthError } from '@/lib/use-api'
 import { fetchModelInfo } from './model-info'
@@ -82,7 +82,9 @@ export function ModelImport({
           <DialogHeader>
             <DialogTitle>Import models</DialogTitle>
             <DialogDescription>
-              What this provider lists. Not every model supports the tool calls Claude Code needs.
+              {provider.type === SUBSCRIPTION
+                ? "Anthropic's models, as models.dev lists them. Your plan may not include them all."
+                : 'What this provider lists. Not every model supports the tool calls Claude Code needs.'}
             </DialogDescription>
           </DialogHeader>
 

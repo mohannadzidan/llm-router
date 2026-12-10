@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from 'http'
 import type { Model } from '../registry/model-registry'
+import { subscriptionOf } from '../subscriptions'
 import { deadline, type Timeouts } from '../router/deadline'
 import { classifyStatus, identifier, parseRetryAfter, type Failure } from '../router/failure'
 import type { Attempt } from '../router/fallback'
@@ -33,21 +34,6 @@ export interface PassthroughContext {
   onUsage: (tokens: Partial<Tokens>) => void
 }
 
-const NOT_FORWARDED = new Set([
-  'host',
-  'connection',
-  'keep-alive',
-  'content-length',
-  'transfer-encoding',
-  'accept-encoding',
-  'expect',
-  'upgrade',
-  'te',
-  'cookie',
-  'proxy-authorization',
-  'x-gateway-key',
-])
-
 const NOT_RETURNED = new Set([
   'connection',
   'keep-alive',
@@ -76,13 +62,10 @@ const IDENTIFYING =
 export const anthropicRoot = (baseUrl: string) => baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')
 
 function outgoingHeaders(model: Model, incoming: IncomingHttpHeaders): Record<string, string> {
-  const headers: Record<string, string> = {}
+  const subscription = subscriptionOf(model.provider)
+  const headers: Record<string, string> = subscription ? subscription.forward(incoming) : {}
 
-  if (model.provider === 'claude-subscription') {
-    for (const [name, value] of Object.entries(incoming)) {
-      if (value !== undefined && !NOT_FORWARDED.has(name)) headers[name] = String(value)
-    }
-  } else {
+  if (!subscription) {
     // Built from nothing: the caller's Claude login must never reach another platform.
     for (const name of ['content-type', 'accept', 'anthropic-version']) {
       if (incoming[name] !== undefined) headers[name] = String(incoming[name])
@@ -121,7 +104,7 @@ function errorTypeOf(body: Buffer): string | undefined {
 
 function failureFor(model: Model, status: number, retryAfter?: string | null): Failure {
   // A rejected login is the caller's to refresh, not a fault in the target.
-  const ownLogin = model.provider === 'claude-subscription' && (status === 401 || status === 403)
+  const ownLogin = subscriptionOf(model.provider)?.refusedLogin(status) === true
   const kind = status < 400 ? 'broken' : ownLogin ? 'client' : classifyStatus(status)
   return { kind, status, message: `Provider returned ${status}`, retryAfterMs: parseRetryAfter(retryAfter) }
 }

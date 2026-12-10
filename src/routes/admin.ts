@@ -3,11 +3,12 @@ import { z } from 'zod'
 import type { Db } from '../db'
 import { ConfigError } from '../config/loader'
 import { discoverySchema, documentSchema, modelInfoSchema, StaleRevisionError, type ConfigStore } from '../config/store'
-import { CatalogError, lookUp, type ModelCatalog } from '../config/catalog'
+import { CatalogError, lookUp, subscriptionModels, type ModelCatalog } from '../config/catalog'
 import { DiscoveryError, fetchModels } from '../config/discover'
 import { PROVIDERS } from '../config/types'
 import type { ModelRegistry } from '../registry/model-registry'
 import * as queries from '../usage/queries'
+import { subscriptionOf, SUBSCRIPTIONS } from '../subscriptions'
 import { priceHistory } from '../usage/cost'
 import logger from '../logger'
 
@@ -72,6 +73,7 @@ export function registerAdminRoutes(
   const current = () => ({
     ...store.read(),
     providerTypes: PROVIDERS,
+    subscriptions: SUBSCRIPTIONS.map(({ type, label, client }) => ({ type, label, client })),
     status: registry.getStatus(),
   })
 
@@ -121,10 +123,12 @@ export function registerAdminRoutes(
     const parsed = discoverySchema.safeParse(request.body)
     if (!parsed.success) return invalid(reply, issues(parsed.error))
     try {
+      const subscription = subscriptionOf(parsed.data.type)
+      if (subscription) return { models: subscriptionModels(await catalog.read(), subscription) }
       return { models: await fetchModels(store.discoveryTarget(parsed.data)) }
     } catch (err) {
       if (err instanceof ConfigError) return invalid(reply, err.errors)
-      if (err instanceof DiscoveryError) {
+      if (err instanceof DiscoveryError || err instanceof CatalogError) {
         return reply.code(502).send({ error: { message: err.message, errors: [err.message] } })
       }
       throw err
