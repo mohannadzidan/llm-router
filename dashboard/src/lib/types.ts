@@ -31,6 +31,10 @@ export interface RequestRow {
   cacheWriteTokens: number
   status: number
   durationMs: number
+  /** Until the answer started; null if that was not seen. */
+  firstTokenMs: number | null
+  /** The policies this request broke. */
+  violations: Array<{ policy: PolicyType; message: string }> | null
   costUsd: number | null
 }
 
@@ -44,6 +48,42 @@ export interface RequestPage {
   /** How many match the filter, across all pages. */
   total: number
   statuses: Array<{ status: number; count: number }>
+  /** Everything that answered in this period, whatever is filtered. */
+  models: Array<{ provider: string; model: string }>
+}
+
+export type Outcome = 'ok' | 'rateLimited' | 'timedOut' | 'serverError' | 'rejected' | 'badRequest' | 'cancelled'
+export type Outcomes = Record<Outcome, number>
+
+/** How requests went: all of them, or those of one provider or model. */
+export interface Performance {
+  attempts: number
+  outcomes: Outcomes
+  /** Timings are of successful requests, and null if there is none to take them from. */
+  firstTokenMs: number | null
+  /** 95 in 100 started sooner than this. */
+  slowFirstTokenMs: number | null
+  tokensPerSecond: number | null
+  durationMs: number | null
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  cost: number
+  unpriced: number
+}
+
+export type ProviderPerformance = Performance & { provider: string }
+export type ModelPerformance = ProviderPerformance & { model: string }
+
+export interface PerformanceReport {
+  totals: Performance
+  providers: ProviderPerformance[]
+  models: ModelPerformance[]
+  timeline: Array<{ start: number; provider: string; outcomes: Outcomes }>
+  /** How often each model was tried for a name that was asked for, and answered. */
+  routes: Array<{ requested: string; provider: string; model: string; attempts: number; ok: number }>
+  providerNames: string[]
 }
 
 export interface RequestDetail {
@@ -80,7 +120,34 @@ export interface ModelInfo {
   exact: boolean
 }
 
+/** When a model is left alone for a while. */
+export type Policy = { enabled: boolean } & (
+  | { type: 'consecutive_failures'; count: number }
+  | { type: 'failures_in_window'; count: number; seconds: number }
+  | { type: 'failure_rate'; percent: number; seconds: number; minRequests: number }
+  | { type: 'first_token'; seconds: number }
+  | { type: 'output_rate'; tokensPerSecond: number; minTokens: number }
+  | { type: 'pause_duration'; firstSeconds: number; maxSeconds: number }
+  | { type: 'context_limit'; percent: number }
+)
+
+export type PolicyType = Policy['type']
+
+/** How a model is doing now. */
+export interface ModelMetrics {
+  provider: string
+  model: string
+  /** In the last minute. */
+  requests: number
+  failed: number
+  /** Typical of its latest streamed answers; null if there is none. */
+  firstTokenMs: number | null
+  tokensPerSecond: number | null
+}
+
 export interface ConfigModel {
+  /** What differs from the provider's. */
+  policies: Policy[]
   name: string
   upstreamName: string | null
   maxOutputTokens: number | null
@@ -98,6 +165,7 @@ export interface ConfigProvider {
   auth: string | null
   forwardClientHeaders: boolean
   marketPricing: boolean
+  policies: Policy[]
   headers: Array<{ name: string; value: string }>
   models: ConfigModel[]
   keyReference?: string | null
@@ -125,5 +193,5 @@ export interface ConfigResponse {
   routers: Chain[]
   providerTypes: string[]
   subscriptions: SubscriptionInfo[]
-  status: Array<{ provider: string; model: string; retryInMs: number }>
+  status: Array<{ provider: string; model: string; retryInMs: number; reason?: string }>
 }

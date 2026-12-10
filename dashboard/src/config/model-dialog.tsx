@@ -8,6 +8,7 @@ import { formatExact } from '@/lib/format'
 import type { ConfigModel, ConfigProvider, ModelInfo, Price, SubscriptionInfo } from '@/lib/types'
 import { Field } from './field'
 import { fetchModelInfo } from './model-info'
+import { PolicyEditor } from './policy-editor'
 
 /** What the router's OpenAI client will send. */
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
@@ -152,7 +153,7 @@ export function ModelDialog({
           }}
         />
         <p className="text-xs text-muted-foreground">
-          Passed on to clients such as lrclaude. The router does not enforce it.
+          Passed on to clients such as lrclaude, and used by the Context limit policy.
         </p>
         {info?.contextWindow && (
           <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
@@ -288,6 +289,7 @@ export function ModelDialog({
           </label>
         </>
       )}
+      <PolicyEditor value={model.policies} inherited={provider.policies} onChange={(policies) => set({ policies })} />
     </FormDialog>
   )
 }

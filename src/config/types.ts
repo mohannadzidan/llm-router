@@ -1,3 +1,4 @@
+import type { Policy } from '../health/policies'
 import { SUBSCRIPTION_TYPES } from '../subscriptions'
 
 export const PROVIDERS = [
@@ -34,6 +35,8 @@ export interface ProviderEntry {
   max_output_tokens?: number
   /** openai only: sent as reasoning_effort on every request. */
   reasoning_effort?: string
+  /** When to pause this entry's models; the defaults if left out. */
+  policies?: Policy[]
   /** Per-model values, which win over the entry's. */
   model_settings?: Record<string, ModelSettings>
 }
@@ -47,6 +50,8 @@ export interface Price {
 }
 
 export interface ModelSettings {
+  policies?: Policy[]
+  context_window?: number
   price?: Price
   /** Offered by itself in the model list, as `provider:model`. */
   listed?: boolean

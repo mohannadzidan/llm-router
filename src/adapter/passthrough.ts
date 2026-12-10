@@ -30,6 +30,10 @@ export interface PassthroughContext {
   timeouts: Timeouts
   /** Called once when a successful stream ends: with the failure if it broke off. */
   onStreamEnd: (failure?: Failure) => void
+  /** Give up if a streamed answer has not started by then. */
+  firstTokenMs?: number
+  /** The answer has started. */
+  onFirstToken?: () => void
   /** Token counts, as soon as the provider reports them. */
   onUsage: (tokens: Partial<Tokens>) => void
 }
@@ -127,7 +131,11 @@ export async function callPassthrough(
   context: PassthroughContext,
 ): Promise<Attempt<PassthroughValue>> {
   const stream = request.body.stream === true
-  const limit = deadline(context.signal, stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs)
+  const limit = deadline(
+    context.signal,
+    stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs,
+    stream ? context.firstTokenMs : undefined,
+  )
   const base = model.provider === 'anthropic-compatible' ? anthropicRoot(model.baseUrl!) : context.anthropicUrl
   // Untouched unless the name differs: Anthropic's prompt cache depends on identical bytes.
   const body =
@@ -194,13 +202,30 @@ export async function callPassthrough(
       return { ok: false, failure: failureFor(model, errorStatus), value }
     }
 
-    const scan = usageScanner(context.onUsage)
+    const scan = usageScanner(context.onUsage, () => {
+      limit.started()
+      context.onFirstToken?.()
+    })
+    let scanned = 0
+    // With a first-token limit, nothing is relayed until the answer starts, so that it can still fall back.
+    if (context.firstTokenMs !== undefined) {
+      let seen = Buffer.concat(buffered).toString()
+      while (!/"type"\s*:\s*"(content_block_start|message_delta|error)"/.test(seen)) {
+        limit.reset()
+        const { done, value } = await reader.read()
+        if (done) break
+        buffered.push(value)
+        seen += Buffer.from(value).toString()
+      }
+      for (const bytes of buffered) scan(bytes)
+      scanned = buffered.length
+    }
     async function* relay(): AsyncGenerator<Uint8Array> {
       let failure: Failure | undefined
       let finished = false
       try {
-        for (const bytes of buffered) {
-          scan(bytes)
+        for (const [i, bytes] of buffered.entries()) {
+          if (i >= scanned) scan(bytes)
           yield bytes
         }
         try {

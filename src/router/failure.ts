@@ -1,4 +1,5 @@
 import type { FailureKind } from '../health/circuit-breaker'
+import type { Violation } from '../health/policies'
 
 /**
  * `client`: the request itself is bad, so another target would reject it too.
@@ -9,6 +10,8 @@ export interface Failure {
   status: number
   message: string
   retryAfterMs?: number
+  /** Set when one of our own limits is what failed the request. */
+  violation?: Violation
   /** Short identifiers from the provider, safe to log (unlike its message). */
   detail?: { errorType?: string; limitStatus?: string; limitClaim?: string }
 }

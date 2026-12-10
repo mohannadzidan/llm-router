@@ -72,26 +72,30 @@ export function cacheHitRate({ input, cacheRead, cacheWrite }: Totals): number {
 }
 
 /** Adds the empty periods the API leaves out, so that quiet time shows as quiet. */
-export function fillBuckets(buckets: Bucket[], size: number, from: number | undefined, to: number): Bucket[] {
+export function fillBuckets<T extends { start: number }>(
+  buckets: T[],
+  size: number,
+  from: number | undefined,
+  to: number,
+  empty: (start: number) => T,
+): T[] {
   if (buckets.length === 0) return []
   const first = buckets[0].start
   const begin = from === undefined ? first : first - Math.floor(Math.max(0, first - from) / size) * size
   const byStart = new Map(buckets.map((b) => [b.start, b]))
-  const filled: Bucket[] = []
-  for (let start = begin; start <= to; start += size) {
-    filled.push(
-      byStart.get(start) ?? {
-        start,
-        requests: 0,
-        failed: 0,
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        cost: 0,
-        unpriced: 0,
-      },
-    )
-  }
+  const filled: T[] = []
+  for (let start = begin; start <= to; start += size) filled.push(byStart.get(start) ?? empty(start))
   return filled
 }
+
+export const noTotals = (start: number): Bucket => ({
+  start,
+  requests: 0,
+  failed: 0,
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  cost: 0,
+  unpriced: 0,
+})

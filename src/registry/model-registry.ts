@@ -2,6 +2,8 @@ import { subscriptionOf } from '../subscriptions'
 import { lookUp, marketPrice, type ModelCatalog } from '../config/catalog'
 import type { Price, Config, ProviderName } from '../config/types'
 import { CircuitBreaker } from '../health/circuit-breaker'
+import { InputSizes } from '../router/context-limit'
+import { DEFAULT_POLICIES, effectivePolicies, type Policy } from '../health/policies'
 
 export interface Model {
   /** Prefix used by router references; the provider name unless overridden. */
@@ -19,6 +21,10 @@ export interface Model {
   headers?: Record<string, string>
   maxOutputTokens?: number
   reasoningEffort?: string
+  /** What pauses this target. Not part of what it is: changing it keeps what is known about it. */
+  policies?: Policy[]
+  /** Tokens it can hold, for the context limit policy. Not part of what it is either. */
+  contextWindow?: number
 }
 
 /** What must not be recorded from an exchange with this target. */
@@ -33,6 +39,7 @@ export class ModelRegistry {
   private routerMap: Map<string, Model[]> = new Map()
   private instances: Map<string, Model> = new Map()
   private byReference: Map<string, Model[]> = new Map()
+  readonly inputSizes = new InputSizes()
   /** Where unset prices come from. */
   catalog?: ModelCatalog
   private listed: string[] = []
@@ -40,10 +47,15 @@ export class ModelRegistry {
   /** Subscriptions whose use is to be priced as if it were paid for. */
   private estimated = new Set<string>()
   private readonly subscriptionModels: Map<string, Model> = new Map()
+  /** For a subscription's models that have no entry of their own. */
+  private providerPolicies = new Map<string, Policy[]>()
 
   constructor(
     config: Config,
-    readonly health: CircuitBreaker<Model> = new CircuitBreaker<Model>(),
+    readonly health: CircuitBreaker<Model> = new CircuitBreaker<Model>(
+      Date.now,
+      (model) => model.policies ?? DEFAULT_POLICIES,
+    ),
   ) {
     this.load(config)
   }
@@ -57,6 +69,13 @@ export class ModelRegistry {
     const next: Map<string, Model> = new Map()
     const routerMap: Map<string, Model[]> = new Map()
     const modelInstances: Map<string, Model[]> = new Map()
+
+    this.providerPolicies = new Map(
+      config.providers.map((p) => [p.provider, effectivePolicies(p.policies ?? DEFAULT_POLICIES)]),
+    )
+    for (const [key, model] of this.subscriptionModels) {
+      model.policies = this.providerPolicies.get(key.split(':')[0])
+    }
 
     for (const entry of config.providers) {
       const name = entry.name ?? entry.provider
@@ -80,6 +99,8 @@ export class ModelRegistry {
         const identity = JSON.stringify(built)
         const instance = previous.get(identity) ?? built
         next.set(identity, instance)
+        instance.contextWindow = settings?.context_window
+        instance.policies = effectivePolicies(entry.policies ?? DEFAULT_POLICIES, settings?.policies)
         if (!modelInstances.has(key)) modelInstances.set(key, [])
         modelInstances.get(key)!.push(instance)
       }
@@ -129,6 +150,7 @@ export class ModelRegistry {
     if (!instance) {
       const provider = type as ProviderName
       instance = { name: type, provider, model, upstreamModel: model, apiKey: '' }
+      instance.policies = this.providerPolicies.get(type)
       this.subscriptionModels.set(key, instance)
     }
     return instance
@@ -137,7 +159,12 @@ export class ModelRegistry {
   /** Targets whose breaker is currently open. */
   getStatus() {
     return this.targets()
-      .map((m) => ({ provider: m.name, model: m.model, retryInMs: this.health.remainingMs(m) }))
+      .map((m) => ({
+        provider: m.name,
+        model: m.model,
+        retryInMs: this.health.remainingMs(m),
+        reason: this.health.reason(m),
+      }))
       .filter((m) => m.retryInMs > 0)
   }
 

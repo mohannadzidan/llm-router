@@ -76,6 +76,12 @@ Adding models to `/model` needs Claude Code 2.1.242 or later.
 
 `/model` lists your fallback chains under their own names. To list a single model too, edit it in the dashboard and tick **List in the gateway's models**; it appears as `model · provider`. Models are unlisted by default, but can still be asked for as `provider:model` (`lrclaude --model nvidia:z-ai/glm-5.3-flash`).
 
+**Subagents.** Claude Code's Agent tool only accepts `sonnet`, `opus`, `haiku` and `fable` as a model. So `lrclaude` also defines a subagent type for each router model in `/model`, named after it: a chain called `inkling` gives `inkling-worker`. Ask for work "on the inkling-worker agent" rather than "with model inkling". Pass your own `--agents` to turn this off. To put *every* subagent on one model instead:
+
+```bash
+CLAUDE_CODE_SUBAGENT_MODEL=inkling CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 lrclaude
+```
+
 Claude Code assumes a 1M context window for a model it doesn't know. Set **Context window** on your models in the dashboard, and `lrclaude` passes the smallest one on as `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
 
 ---
@@ -84,8 +90,11 @@ Claude Code assumes a 1M context window for a model it doesn't know. Set **Conte
 
 Open `http://127.0.0.1:28799` and sign in with the key from `lrclaude --gateway-key`.
 
-- **Overview:** input, output, cache read and cache write tokens over time and per model.
-- **Sessions:** the same figures per Claude Code session, and each session's requests.
+- **Insights:** requests, error rate, time to first token, speed and cost; how requests ended over time (succeeded, rate limited, timed out, other errors, cancelled); and, for each name clients asked for, which models were tried and which answered.
+  - **Models:** error rate, reasons for failure, speed and tokens of each model, for one provider or all.
+  - **Providers:** the same across each provider's models.
+- **Sessions:** tokens and cost per Claude Code session, and each session's requests.
+- **Requests:** every call to a provider, filtered by provider, model and status.
 - **Configuration:** providers, keys, models and fallback chains. Changes apply without a restart.
 
 Prompts and responses are not recorded, except the start of those that fail (see **Request details**).
@@ -108,7 +117,7 @@ The subscription is for your own use. Do not share this gateway so that others u
 
 Each subscription is an adapter in `src/subscriptions/`, which is where another one would go.
 
-### Estimated cost
+## Estimated cost
 
 A model's price in US dollars per million tokens comes from models.dev, so there is nothing to enter for a model it knows. For one it does not know, the model dialog asks for the four prices (0 by default); you can also override a known price, for instance on a proxy that charges differently.
 
@@ -139,6 +148,8 @@ The router imports `providers.yaml` and `routers.yaml` the first time it finds t
 ### Developing the dashboard
 
 Run the router with `pnpm dev`, then `pnpm dev:dashboard` in a second terminal. `pnpm test`, `pnpm test:dashboard run`, `pnpm typecheck`, `pnpm lint` and `pnpm format:check` cover the repository.
+
+`pnpm test:e2e` builds the dashboard and runs the browser tests in `e2e/`. Each test starts its own router on a temporary database with fake providers, so no key is needed and your data is not touched. It uses the installed Google Chrome; without one, run `pnpm exec playwright install chromium` and set `E2E_CHANNEL=chromium`. A failed test leaves a trace to open with `pnpm exec playwright show-trace`.
 
 ---
 
@@ -230,13 +241,31 @@ Translation drops what other models cannot use: thinking blocks, prompt-cache ma
 Each provider, model and key combination has its own breaker.
 
 | Failure | Action |
+|### Policies
+
+The router skips a paused model and uses the next one in the chain. A rate limit or a rejected key pauses a model at once. Everything else is set by **policies**, on the provider (**Configuration** → edit the provider) and, to change, switch off or add to them, on a model:
+
+| Policy | Pauses when, or does |
 |---|---|
-| 429 | Open at once, for `retry-after` if given |
-| 5xx, 529, timeout, network error | Open after 3 in a row |
-| 401, 402, 403, 404 | Open at once |
+| Failures in a row | so many temporary failures with no success between them (3 by default) |
+| Failures in a time window | so many in the last N seconds, successes or not |
+| Failure rate | this share of the requests in the window failed |
+| Time to first token | a streamed answer has not started in time: the next model is tried, and it counts as a failure |
+| Output speed | a streamed answer was slower than this: it is delivered, then counts as a failure |
+| Pause length | sets the first pause (10 s by default), which doubles up to the maximum (1 hour) |
+| Context limit | the request would fill more than this share (80%) of the model's context window: the model is left out of that request, not paused |
+
+The input's size is estimated before sending, from its length and what the session's earlier requests reported. If no model has room, the one with the largest window is tried anyway.
+
+A request that breaks a policy gets a badge under **Requests**; hover it to read what happened, with the numbers. Under **Configuration**, each model shows its failures in the last minute, its typical time to first token and its output speed, and **Custom** if it differs from its provider.
+
+---|---|
+| 429 | Pause at once, for `retry-after` if given |
+| 401, 402, 403, 404 | Pause at once |
+| 5xx, 529, timeout, network error | Pause when a policy says so |
 | Any other 4xx | Returned to the client, no fallback |
 
-An open breaker waits 10 seconds, doubling each time the trial fails, up to one hour. A `retry-after` from the provider is followed instead, also up to one hour. Then one trial request goes through. The dashboard counts the wait down under **Configuration** and can reset it. Fallback happens only before any output has reached the client.
+A paused model is skipped. When the pause ends, one trial request goes through: if it succeeds the model starts over, and if not it pauses for twice as long. The dashboard counts the wait down under **Configuration** and can reset it. Fallback happens only before any output has reached the client.
 
 On `/v1/messages`, a request with a single target is always sent and the provider's own response is returned. A 401 or 403 from the subscription is returned to Claude Code, which refreshes its login.
 

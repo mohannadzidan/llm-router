@@ -11,3 +11,5 @@ dist
 dashboard/node_modules
 dashboard/dist
 *.log
+test-results/
+playwright-report/

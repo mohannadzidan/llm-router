@@ -38,6 +38,26 @@ async function picker(key) {
   return response.json()
 }
 
+/**
+ * The Agent tool only takes Claude's own aliases as a model. So each router model gets a
+ * subagent defined to run on it, which is asked for by type instead.
+ */
+function workers(options) {
+  return Object.fromEntries(
+    options.map(({ model, label }) => [
+      `${model
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')}-worker`,
+      {
+        description: `General-purpose worker that runs on the model "${model}" (${label}). Use it when work should run on ${model}; do not also pass a model.`,
+        prompt: 'You are a subagent. Do the task you are given with the tools you have, then report the result.',
+        model,
+      },
+    ]),
+  )
+}
+
 async function main() {
   const key = gatewayKey()
   // For signing in to the dashboard.
@@ -59,6 +79,8 @@ async function main() {
     console.error('lrclaude: you passed --settings, so router models are not added to /model.')
   const settings = JSON.stringify({ modelPicker: { options, replaceBuiltInOptions: false } })
   const extra = own || options.length === 0 ? [] : ['--settings', settings]
+  const ownAgents = args.some((a) => a === '--agents' || a.startsWith('--agents='))
+  if (!ownAgents && options.length > 0) extra.push('--agents', JSON.stringify(workers(options)))
 
   const child = spawn('claude', [...extra, ...args], { stdio: 'inherit', env })
   // Claude Code handles these itself; this process only waits for it.

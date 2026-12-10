@@ -7,6 +7,7 @@ import { referenceOf } from '@/lib/draft'
 import type { ConfigProvider, SubscriptionInfo } from '@/lib/types'
 import { Field } from './field'
 import { HeaderFields } from './header-fields'
+import { PolicyEditor } from './policy-editor'
 
 const BASE_URL_TYPES = new Set(['openai', 'anthropic-compatible'])
 /** Their requests are passed on as they are, rather than rebuilt. */
@@ -145,6 +146,7 @@ export function ProviderDialog({
           <HeaderFields headers={provider.headers} onChange={(headers) => set({ headers })} />
         </>
       )}
+      <PolicyEditor value={provider.policies} onChange={(policies) => set({ policies })} />
     </FormDialog>
   )
 }

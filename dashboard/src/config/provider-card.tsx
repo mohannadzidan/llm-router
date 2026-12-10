@@ -5,18 +5,19 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { referenceOf, type Known } from '@/lib/draft'
-import { formatCompact } from '@/lib/format'
-import type { ConfigProvider, SubscriptionInfo } from '@/lib/types'
+import type { ConfigProvider, ModelMetrics, SubscriptionInfo } from '@/lib/types'
 import { handleAuthError } from '@/lib/use-api'
 import { ModelImport } from './model-import'
 import { fetchModelInfo } from './model-info'
-import { PausedBadge, type Breakers } from './paused-badge'
+import { ModelTable } from './model-table'
+import type { Breakers } from './paused-badge'
 import type { Outcome } from '@/components/form-dialog'
 
 export function ProviderCard({
   provider,
   subscription,
   breakers,
+  metrics,
   onEdit,
   onRemove,
   onAddModel,
@@ -28,6 +29,7 @@ export function ProviderCard({
   provider: ConfigProvider
   subscription?: SubscriptionInfo
   breakers: Breakers
+  metrics: ModelMetrics[]
   onEdit: () => void
   onRemove: () => void
   onAddModel: () => void
@@ -59,7 +61,7 @@ export function ProviderCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+        <CardTitle className="flex flex-wrap items-center gap-2">
           {subscription?.label ?? reference}
           <Badge variant="secondary">{subscription ? 'subscription' : provider.type}</Badge>
           {provider.headers.length > 0 && (
@@ -108,39 +110,15 @@ export function ProviderCard({
         {provider.models.length === 0 ? (
           <p className="text-sm text-muted-foreground">No models yet.</p>
         ) : (
-          <ul className="divide-y rounded-lg border">
-            {provider.models.map((model, i) => (
-              <li key={model.name} className="flex items-center gap-2 py-1.5 pr-1.5 pl-3">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-mono text-sm break-all">{model.name}</span>
-                  {model.upstreamName && (
-                    <span className="text-xs break-all text-muted-foreground">→ {model.upstreamName}</span>
-                  )}
-                  {model.reasoningEffort && <Badge variant="outline">reasoning: {model.reasoningEffort}</Badge>}
-                  {model.listed && <Badge variant="secondary">listed</Badge>}
-                  {model.contextWindow && <Badge variant="outline">{formatCompact(model.contextWindow)} context</Badge>}
-                  {model.price && (
-                    <Badge variant="outline">
-                      custom price ${model.price.input} / ${model.price.output}
-                    </Badge>
-                  )}
-                  {model.maxOutputTokens && <Badge variant="outline">max {model.maxOutputTokens} tokens</Badge>}
-                  <PausedBadge breakers={breakers} provider={reference} model={model.name} />
-                </div>
-                <Button variant="ghost" size="icon-sm" aria-label={`Edit ${model.name}`} onClick={() => onEditModel(i)}>
-                  <RiPencilLine />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Remove ${model.name}`}
-                  onClick={() => onRemoveModel(i)}
-                >
-                  <RiDeleteBinLine />
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <ModelTable
+            models={provider.models}
+            reference={reference}
+            covered={Boolean(subscription) && !provider.marketPricing}
+            breakers={breakers}
+            metrics={metrics}
+            onEdit={onEditModel}
+            onRemove={onRemoveModel}
+          />
         )}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={onAddModel}>

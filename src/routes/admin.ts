@@ -8,6 +8,7 @@ import { DiscoveryError, fetchModels } from '../config/discover'
 import { PROVIDERS } from '../config/types'
 import type { ModelRegistry } from '../registry/model-registry'
 import * as queries from '../usage/queries'
+import { performance } from '../usage/performance'
 import { subscriptionOf, SUBSCRIPTIONS } from '../subscriptions'
 import { priceHistory } from '../usage/cost'
 import logger from '../logger'
@@ -24,7 +25,10 @@ const listQuery = range.extend({
 })
 const requestsQuery = listQuery.extend({
   status: z.union([z.enum(['ok', 'failed']), z.coerce.number().int().min(100).max(599)]).optional(),
+  provider: z.string().optional(),
+  model: z.string().optional(),
 })
+const performanceQuery = summaryQuery.extend({ provider: z.string().optional() })
 
 const breakerSchema = z.strictObject({ provider: z.string(), model: z.string() })
 
@@ -58,6 +62,10 @@ export function registerAdminRoutes(
     query(summaryQuery, (q) => queries.summary(db, q, q.bucket, q.offsetMinutes)),
   )
   app.get(
+    '/api/usage/performance',
+    query(performanceQuery, (q) => performance(db, q, q.bucket, q.offsetMinutes, q.provider)),
+  )
+  app.get(
     '/api/usage/sessions',
     query(listQuery, (q) => queries.sessions(db, q, q)),
   )
@@ -67,7 +75,7 @@ export function registerAdminRoutes(
   )
   app.get(
     '/api/usage/sessions/:id/requests',
-    query(requestsQuery, (q, params) => queries.requests(db, params.id, q, q, q.status)),
+    query(requestsQuery, (q, params) => queries.requests(db, params.id, q, q, q)),
   )
 
   const current = () => ({
@@ -79,13 +87,15 @@ export function registerAdminRoutes(
 
   app.get(
     '/api/requests',
-    query(requestsQuery, (q) => queries.requests(db, undefined, q, q, q.status)),
+    query(requestsQuery, (q) => queries.requests(db, undefined, q, q, q)),
   )
   app.get('/api/requests/:id', async (request, reply) => {
     const found = queries.request(db, Number((request.params as { id: string }).id))
     if (!found) return reply.code(404).send({ error: { message: 'No such request', errors: [] } })
     return found
   })
+
+  app.get('/api/models/metrics', async () => ({ models: queries.modelMetrics(db) }))
 
   app.get('/api/breakers', async () => ({ status: registry.getStatus() }))
   app.post('/api/breakers/reset', async (request, reply) => {

@@ -1,3 +1,4 @@
+import { DEFAULT_POLICIES } from './policies'
 import type { Chain, ConfigModel, ConfigProvider, ConfigResponse, Price } from './types'
 
 export const SUBSCRIPTION = 'claude-subscription'
@@ -25,6 +26,7 @@ export function toDocument({ revision, providers, routers }: Draft) {
       auth: orNull(p.auth),
       forwardClientHeaders: p.forwardClientHeaders,
       marketPricing: p.marketPricing,
+      policies: p.policies,
       headers: filledHeaders(p.headers),
       ...(p.apiKey?.trim() && { apiKey: p.apiKey.trim() }),
       models: p.models.map((m) => ({
@@ -35,6 +37,7 @@ export function toDocument({ revision, providers, routers }: Draft) {
         contextWindow: m.contextWindow,
         price: m.price,
         listed: m.listed,
+        policies: m.policies,
       })),
     })),
     routers: routers.map((r) => ({ name: r.name.trim(), targets: r.targets })),
@@ -140,6 +143,7 @@ export const newProvider = (): ConfigProvider => ({
   auth: null,
   forwardClientHeaders: false,
   marketPricing: false,
+  policies: DEFAULT_POLICIES,
   headers: [],
   apiKey: '',
   models: [],
@@ -154,6 +158,7 @@ export function newModel() {
     contextWindow: null,
     price: null as Price | null,
     listed: false,
+    policies: [] as ConfigModel['policies'],
   }
 }
 

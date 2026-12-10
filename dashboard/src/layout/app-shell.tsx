@@ -2,10 +2,12 @@ import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import {
   RiBarChartBoxLine,
   RiChat3Line,
+  RiCpuLine,
   RiExchangeLine,
   RiLogoutBoxRLine,
   RiMoonLine,
   RiRouteLine,
+  RiServerLine,
   RiSettings3Line,
   RiSunLine,
 } from '@remixicon/react'
@@ -15,7 +17,9 @@ import { Button } from '@/components/ui/button'
 import { clearKey } from '@/lib/api'
 
 const NAV = [
-  { to: '/', label: 'Overview', icon: RiBarChartBoxLine },
+  { to: '/', label: 'Insights', icon: RiBarChartBoxLine },
+  { to: '/insights/models', label: 'Models', icon: RiCpuLine, sub: true },
+  { to: '/insights/providers', label: 'Providers', icon: RiServerLine, sub: true },
   { to: '/sessions', label: 'Sessions', icon: RiChat3Line },
   { to: '/requests', label: 'Requests', icon: RiExchangeLine },
   { to: '/configuration', label: 'Configuration', icon: RiSettings3Line },
@@ -35,15 +39,18 @@ export function AppShell() {
           </span>
           <span className="hidden font-heading text-base font-semibold sm:block">LLM Router</span>
         </div>
-        <nav className="flex gap-1 md:flex-col">
+        <nav aria-label="Main" className="flex gap-1 md:flex-col">
           {NAV.map((item) => (
             <Link
               key={item.to}
               to={item.to}
-              search={(previous) => previous}
+              // The time range goes along; a page's filters stay behind.
+              search={({ range, from, to }) => ({ range, from, to })}
               activeOptions={{ exact: item.to === '/', includeSearch: false }}
               aria-label={item.label}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-accent data-[status=active]:text-accent-foreground"
+              className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-accent data-[status=active]:text-accent-foreground ${
+                'sub' in item ? 'md:ml-6 md:py-1.5' : ''
+              }`}
             >
               <item.icon className="size-4.5" />
               <span className="hidden md:block">{item.label}</span>

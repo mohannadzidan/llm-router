@@ -10,10 +10,18 @@ export interface Timeouts {
 export const DEFAULT_TIMEOUTS: Timeouts = { firstOutputMs: 60_000, requestMs: 600_000 }
 
 /** One signal for an upstream call: fires when the caller leaves or the provider is too slow. */
-export function deadline(caller: AbortSignal | undefined, ms: number) {
+export function deadline(caller: AbortSignal | undefined, ms: number, firstTokenMs?: number) {
   const controller = new AbortController()
   let timedOut = false
   let timer: NodeJS.Timeout | undefined
+  let late = false
+  const firstToken =
+    firstTokenMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          late = true
+          controller.abort()
+        }, firstTokenMs)
   const onCallerAbort = () => controller.abort()
 
   const reset = () => {
@@ -30,13 +38,26 @@ export function deadline(caller: AbortSignal | undefined, ms: number) {
   return {
     signal: controller.signal,
     reset,
+    /** The answer has started, so the first-token limit is met. */
+    started() {
+      clearTimeout(firstToken)
+    },
     clear() {
       clearTimeout(timer)
+      clearTimeout(firstToken)
       caller?.removeEventListener('abort', onCallerAbort)
     },
     /** Why the signal fired, if it did. */
     failure(): Failure | undefined {
       if (caller?.aborted) return { kind: 'aborted', status: 499, message: 'Client disconnected' }
+      if (late) {
+        const message = `No first token within ${firstTokenMs! / 1000}s`
+        const violation = {
+          policy: 'first_token' as const,
+          message: `Nothing had started after ${firstTokenMs! / 1000}s, so the next model was tried.`,
+        }
+        return { kind: 'transient', status: 504, message, violation }
+      }
       if (timedOut) return { kind: 'transient', status: 504, message: 'Provider timed out' }
       return undefined
     },

@@ -11,6 +11,12 @@
     --series-output: #f47230;
     --series-cache-read: #00b894;
     --series-cache-write: #f2a600;
+    /* Status colors: they say how a request went, and are used for nothing else. */
+    --outcome-ok: #0aac23;
+    --outcome-rate-limited: #fbb315;
+    --outcome-timed-out: #f18a59;
+    --outcome-error: #dc3c3d;
+    --outcome-cancelled: #9a9aa5;
     --background: oklch(0.982 0.003 270);
     --foreground: oklch(0.2 0.02 275);
     --card: oklch(1 0 0);

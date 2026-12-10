@@ -14,9 +14,11 @@ import type { Attempt } from '../router/fallback'
 import type { Timeouts } from '../router/deadline'
 import { unavailable, withFallback } from '../router/fallback'
 import { disconnectSignal } from './disconnect'
+import { sizeOf, withRoom } from '../router/context-limit'
+import { settleStream, firstTokenMs } from '../router/attempt'
 import logger from '../logger'
 import { claimedBy, subscriptionOf, SUBSCRIPTION_TYPES } from '../subscriptions'
-import { NO_TRACKING, sessionIdOf, type Tracker, type UsageRecorder } from '../usage/recorder'
+import { NO_TRACKING, sessionIdOf, type Tokens, type Tracker, type UsageRecorder } from '../usage/recorder'
 
 const PASSTHROUGH = new Set(['anthropic', 'anthropic-compatible', ...SUBSCRIPTION_TYPES])
 
@@ -135,11 +137,17 @@ export function registerMessagesRoute(
 
     logger.info({ routerName: body.model, stream: body.stream === true }, 'Request received')
 
+    const session = sessionIdOf(request.headers)
+    const size = sizeOf(request.rawBody!.toString())
+    const room = counting ? { targets } : withRoom(targets, registry.inputSizes.estimate(session, size))
+    let skipped = room.skipped
+    targets = room.targets
+
     let tracker: Tracker = NO_TRACKING
     const result = await withFallback<PassthroughValue>(
       targets,
       health,
-      async (model) => {
+      async (model, last) => {
         // Counting tokens uses none, so it is not a request worth listing.
         const track = counting
           ? NO_TRACKING
@@ -155,23 +163,28 @@ export function registerMessagesRoute(
               hiddenFor(model),
             )
         tracker = track
+        // Said once, on the first model that was tried instead.
+        track.violated(skipped)
+        skipped = undefined
+        const usageSeen: Partial<Tokens> = {}
         const context: PassthroughContext = {
           ...settings,
           signal,
           fetch: track.fetch,
-          onUsage: track.tokens,
-          onStreamEnd: (failure) => {
-            track.end(failure?.status ?? 200, failure?.message)
-            if (!failure) health.success(model)
-            else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
-            else health.failure(model, failure.kind, failure.retryAfterMs)
+          onUsage: (tokens) => {
+            track.tokens(tokens)
+            registry.inputSizes.learn(session, size, Object.assign(usageSeen, tokens))
           },
+          onStreamEnd: (failure) => settleStream(health, model, track, failure),
+          onFirstToken: track.firstToken,
+          firstTokenMs: firstTokenMs(model, last),
         }
         const attempt = await (PASSTHROUGH.has(model.provider)
           ? callPassthrough(model, incoming, context)
           : callTranslated(model, body.model, options!, body.stream === true, context))
-        if (!attempt.ok) track.end(attempt.failure.status, attempt.failure.message)
-        return attempt
+        if (attempt.ok) return attempt
+        track.end(attempt.failure.status, attempt.failure.message)
+        return { ...attempt, violated: track.violated }
       },
       // With nothing to fall back to, let the provider answer for itself.
       { ignoreBreaker: counting || targets.length === 1 },
