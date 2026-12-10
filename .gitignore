@@ -6,3 +6,5 @@ routers.yaml
 *.log
 data/*
 !data/.gitkeep
+test-results/
+playwright-report/

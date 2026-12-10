@@ -18,7 +18,7 @@ import {
   targetOptions,
   toDocument,
 } from '@/lib/draft'
-import type { Chain, ConfigModel, ConfigProvider, ConfigResponse } from '@/lib/types'
+import type { Chain, ConfigModel, ConfigProvider, ConfigResponse, ModelMetrics } from '@/lib/types'
 import { handleAuthError, useApi } from '@/lib/use-api'
 import { Failed, Loading } from '@/usage/status'
 import { ChainCard } from './chain-card'
@@ -78,6 +78,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
 
   // Pauses come and go while the page is open, so they are asked for again and again.
   const paused = useApi<{ status: ConfigResponse['status'] }>('/api/breakers', 5000)
+  const measured = useApi<{ models: ModelMetrics[] }>('/api/models/metrics', 5000)
   const breakers = {
     status: paused.data?.status ?? config.status,
     reset: async (provider: string, model: string) => {
@@ -213,6 +214,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
             provider={provider}
             subscription={subscriptionOf(provider.type)}
             breakers={breakers}
+            metrics={measured.data?.models ?? []}
             onEdit={() => setOpen({ kind: 'provider', provider: at })}
             onRemove={() => setOpen({ kind: 'remove-provider', provider: at })}
             onAddModel={() => setOpen({ kind: 'model', provider: at })}

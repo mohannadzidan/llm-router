@@ -1,5 +1,6 @@
 import { integer, real, sqliteTable, text, uniqueIndex, index } from 'drizzle-orm/sqlite-core'
 import type { Price } from '../config/types'
+import { DEFAULT_POLICIES, type Policy, type Violation } from '../health/policies'
 
 export const providers = sqliteTable('providers', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -13,6 +14,8 @@ export const providers = sqliteTable('providers', {
   forwardClientHeaders: integer('forward_client_headers', { mode: 'boolean' }).notNull().default(false),
   /** Estimate costs at what a model costs where it is paid for, not at this provider's price. */
   marketPricing: integer('market_pricing', { mode: 'boolean' }).notNull().default(false),
+  /** When to leave this provider's models alone. */
+  policies: text('policies', { mode: 'json' }).$type<Policy[]>().notNull().default(DEFAULT_POLICIES),
   /** Encrypted key, or null when the key comes from `keyReference`. */
   keyEncrypted: text('key_encrypted'),
   /** A `${NAME}` environment reference, kept as written. */
@@ -41,6 +44,8 @@ export const models = sqliteTable(
     price: text('price', { mode: 'json' }).$type<Price>(),
     /** Offered to clients by itself in the gateway's model list. Fallback chains always are. */
     listed: integer('listed', { mode: 'boolean' }).notNull().default(false),
+    /** What differs from the provider's policies. */
+    policies: text('policies', { mode: 'json' }).$type<Policy[]>(),
   },
   (table) => [uniqueIndex('models_provider_name').on(table.providerId, table.name)],
 )
@@ -83,6 +88,10 @@ export const usage = sqliteTable(
     cacheWriteTokens: integer('cache_write_tokens').notNull(),
     status: integer('status').notNull(),
     durationMs: integer('duration_ms').notNull(),
+    /** Until the answer started; null if it did not, or was not streamed. */
+    firstTokenMs: integer('first_token_ms'),
+    /** The policies this request broke, if any. */
+    violations: text('violations', { mode: 'json' }).$type<Violation[]>(),
     /** Estimated at the model's price when it was recorded; null when it had none. */
     costUsd: real('cost_usd'),
   },

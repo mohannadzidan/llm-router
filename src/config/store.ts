@@ -4,6 +4,7 @@ import type { Db } from '../db'
 import { meta, models, providers, routers, routerTargets } from '../db/schema'
 import { keyPreview, type SecretBox } from '../db/secrets'
 import logger from '../logger'
+import { DEFAULT_POLICIES, policyList, type Policy } from '../health/policies'
 import { ConfigError, readConfigFiles, retireConfigFiles, validateConfig } from './loader'
 import { type Price, PROVIDERS, type Config, type ProviderEntry, type ProviderName } from './types'
 import { sameDestination, type DiscoveryTarget } from './discover'
@@ -35,6 +36,8 @@ export const documentSchema = z.strictObject({
       auth: optionalText,
       forwardClientHeaders: z.boolean().nullish(),
       marketPricing: z.boolean().nullish(),
+      /** Left out keeps the defaults; an empty list pauses only for rate limits and broken setups. */
+      policies: policyList.nullish(),
       headers: headerList.nullish(),
       /** A new key or `${NAME}` reference; leave out to keep the stored one. */
       apiKey: optionalText,
@@ -54,6 +57,7 @@ export const documentSchema = z.strictObject({
             })
             .nullish(),
           listed: z.boolean().nullish(),
+          policies: policyList.nullish(),
         }),
       ),
     }),
@@ -93,6 +97,7 @@ interface Stored {
   auth: string | null
   forwardClientHeaders: boolean
   marketPricing: boolean
+  policies: Policy[]
   headers: Header[]
   /** The key as it would be written in YAML: literal or reference. */
   key: string
@@ -104,6 +109,7 @@ interface Stored {
     contextWindow: number | null
     price: Price | null
     listed: boolean
+    policies: Policy[] | null
   }>
 }
 
@@ -209,6 +215,7 @@ export class ConfigStore {
       auth: p.auth ?? null,
       forwardClientHeaders: p.forward_client_headers ?? false,
       marketPricing: p.market_pricing ?? false,
+      policies: DEFAULT_POLICIES,
       headers: Object.entries<string>(p.headers ?? {}).map(([name, value]) => ({ name, value })),
       key: p.api_key ?? '',
       models: (p.models as string[]).map((name) => ({
@@ -219,6 +226,7 @@ export class ConfigStore {
         contextWindow: null,
         price: null,
         listed: false,
+        policies: null,
       })),
     }))
     const chains = (raw.routers as Array<{ name: string; models: string[] }>).map((r) => ({
@@ -254,6 +262,7 @@ export class ConfigStore {
       0,
     )
     config.providers.forEach((entry: ProviderEntry, i) => {
+      entry.policies = rows[i].policies
       entry.model_settings = Object.fromEntries(
         rows[i].models.map((m) => [
           m.name,
@@ -262,6 +271,8 @@ export class ConfigStore {
             ...(m.reasoningEffort !== null && { reasoning_effort: m.reasoningEffort }),
             ...(m.listed && { listed: true }),
             ...(m.price && { price: m.price }),
+            ...(m.policies && { policies: m.policies }),
+            ...(m.contextWindow !== null && { context_window: m.contextWindow }),
           },
         ]),
       )
@@ -281,6 +292,7 @@ export class ConfigStore {
         auth: row.auth,
         forwardClientHeaders: row.forwardClientHeaders,
         marketPricing: row.marketPricing,
+        policies: row.policies,
         headers: row.headers,
         keyReference: row.keyReference,
         keyPreview: row.keyReference ? keyPreview(this.env[row.keyReference.slice(2, -1)] ?? '') : row.keyPreview,
@@ -293,6 +305,7 @@ export class ConfigStore {
           contextWindow: m.contextWindow,
           price: m.price,
           listed: m.listed,
+          policies: m.policies ?? [],
         })),
       })),
       routers: this.chains(),
@@ -366,6 +379,7 @@ export class ConfigStore {
         auth: p.auth ?? null,
         forwardClientHeaders: p.forwardClientHeaders ?? false,
         marketPricing: p.marketPricing ?? false,
+        policies: p.policies ?? DEFAULT_POLICIES,
         headers: p.headers ?? [],
         key: key ?? '',
         models: p.models.map((m) => ({
@@ -376,6 +390,7 @@ export class ConfigStore {
           contextWindow: m.contextWindow ?? null,
           price: m.price ?? null,
           listed: m.listed ?? false,
+          policies: m.policies?.length ? m.policies : null,
         })),
       }
       return subscription ? withoutConnection(entry) : entry
@@ -430,6 +445,7 @@ export class ConfigStore {
           auth: entry.auth,
           forwardClientHeaders: entry.forwardClientHeaders,
           marketPricing: entry.marketPricing,
+          policies: entry.policies,
           headersEncrypted: entry.headers.length > 0 ? this.secrets.seal(JSON.stringify(entry.headers)) : null,
           keyEncrypted: reference || !entry.key ? null : this.secrets.seal(entry.key),
           keyReference: reference ? entry.key : null,

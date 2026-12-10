@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { ModelName, ModelRef } from '@/components/model-name'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { outputSpeed, POLICY_KINDS } from '@/lib/policies'
 import { formatCost, formatDateTime, formatDuration } from '@/lib/format'
 import type { RequestDetail } from '@/lib/types'
 import { useApi } from '@/lib/use-api'
@@ -40,6 +41,8 @@ function Details({ data: { request, details } }: { data: RequestDetail }) {
         <ModelName model={request.model} provider={request.provider} />
         <span className="text-muted-foreground">
           asked for <ModelRef reference={request.requestedModel} /> · {formatDuration(request.durationMs)}
+          {request.firstTokenMs !== null && ` · first token after ${formatDuration(request.firstTokenMs)}`}
+          {outputSpeed(request) !== null && ` · ${outputSpeed(request)!.toFixed(1)} tokens/s`}
           {request.costUsd !== null && ` · ${formatCost(request.costUsd)} estimated`}
         </span>
         {request.sessionId && (
@@ -53,6 +56,12 @@ function Details({ data: { request, details } }: { data: RequestDetail }) {
           </Link>
         )}
       </div>
+
+      {request.violations?.map(({ policy, message }) => (
+        <p key={policy} className="rounded-lg border border-destructive/40 p-3">
+          <span className="font-medium">{POLICY_KINDS[policy].label}:</span> {message}
+        </p>
+      ))}
 
       {!details && (
         <p className="text-muted-foreground">

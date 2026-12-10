@@ -1,9 +1,13 @@
 import type { CircuitBreaker } from '../health/circuit-breaker'
+import type { Violation } from '../health/policies'
 import type { Model } from '../registry/model-registry'
 import logger from '../logger'
 import type { Failure } from './failure'
 
-export type Attempt<T> = { ok: true; value: T } | { ok: false; failure: Failure; value?: T }
+export type Attempt<T> =
+  | { ok: true; value: T }
+  /** `violated` notes against the attempt's record any policy it broke. */
+  | { ok: false; failure: Failure; value?: T; violated?: (violation: Violation | undefined) => void }
 
 export type FallbackResult<T> =
   | { ok: true; value: T; model: Model }
@@ -17,12 +21,13 @@ export type FallbackResult<T> =
 export async function withFallback<T>(
   targets: Model[],
   health: CircuitBreaker<Model>,
-  attempt: (model: Model) => Promise<Attempt<T>>,
+  /** `last` is true when no other target could take over. */
+  attempt: (model: Model, last: boolean) => Promise<Attempt<T>>,
   options: { ignoreBreaker?: boolean } = {},
 ): Promise<FallbackResult<T>> {
   let last: { failure: Failure; value?: T } | undefined
 
-  for (const model of targets) {
+  for (const [i, model] of targets.entries()) {
     if (!options.ignoreBreaker && !health.tryAcquire(model)) continue
 
     const where = { provider: model.name, model: model.upstreamModel, keyHint: model.apiKey.slice(-4) }
@@ -30,7 +35,8 @@ export async function withFallback<T>(
 
     let result: Attempt<T>
     try {
-      result = await attempt(model)
+      const isLast = !targets.slice(i + 1).some((m) => health.remainingMs(m) === 0)
+      result = await attempt(model, isLast)
     } catch (err) {
       health.release(model)
       throw err
@@ -50,7 +56,8 @@ export async function withFallback<T>(
       health.release(model)
       return { ok: false, failure, value: result.value }
     }
-    health.failure(model, failure.kind, failure.retryAfterMs)
+    result.violated?.(failure.violation)
+    result.violated?.(health.failure(model, failure.kind, failure.retryAfterMs))
     last = { failure, value: result.value }
   }
 

@@ -12,7 +12,7 @@ import { useApi } from '@/lib/use-api'
 import { usePage } from '@/lib/use-page'
 import { SERIES } from '@/usage/series'
 import { Empty, Failed, Loading } from '@/usage/status'
-import { REFRESH_MS } from './overview'
+import { REFRESH_MS } from './use-performance'
 
 export const sessionName = (id: string) => (id === 'none' ? 'No session' : id.slice(0, 8))
 

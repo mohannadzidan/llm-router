@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { formatCountdown } from './format'
 import { addModels, move, newProvider, reconcileChains, shortName, targetOptions, toDocument } from './draft'
-import { cacheHitRate, fillBuckets, parsePeriod, rangeQuery, resolvePeriod } from './range'
+import { cacheHitRate, fillBuckets, noTotals, parsePeriod, rangeQuery, resolvePeriod } from './range'
 
 const model = {
   name: ' m ',
@@ -11,6 +11,7 @@ const model = {
   contextWindow: null,
   price: null,
   listed: false,
+  policies: [],
 }
 const provider = {
   id: 1,
@@ -20,6 +21,7 @@ const provider = {
   auth: null,
   forwardClientHeaders: false,
   marketPricing: false,
+  policies: [],
   headers: [],
   models: [model],
   keyPreview: 'abc',
@@ -37,6 +39,7 @@ describe('toDocument', () => {
       auth: null,
       forwardClientHeaders: false,
       marketPricing: false,
+      policies: [],
       headers: [],
       models: [
         {
@@ -47,6 +50,7 @@ describe('toDocument', () => {
           contextWindow: null,
           price: null,
           listed: false,
+          policies: [],
         },
       ],
     })
@@ -67,6 +71,7 @@ describe('reconcileChains', () => {
     contextWindow: null,
     price: null,
     listed: false,
+    policies: [],
   })
   const providers = [{ ...newProvider(), name: 'new', models: [entry('a')] }]
   const chains = [
@@ -91,6 +96,7 @@ describe('addModels', () => {
       contextWindow: null,
       price: null,
       listed: false,
+      policies: [],
     }
     const alias = { ...empty, name: 'short', upstreamName: 'org/long' }
     expect(addModels([empty, alias], ['org/long', 'new']).map((m) => m.name)).toEqual(['short', 'new'])
@@ -156,7 +162,7 @@ describe('time ranges', () => {
   const zero = { requests: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, unpriced: 0 }
 
   it('fills quiet periods up to now', () => {
-    const filled = fillBuckets([{ ...zero, start: 30, input: 1 }], 10, 5, 55)
+    const filled = fillBuckets([{ ...zero, start: 30, input: 1 }], 10, 5, 55, noTotals)
     expect(filled.map((b) => [b.start, b.input])).toEqual([
       [10, 0],
       [20, 0],
@@ -180,7 +186,7 @@ describe('time ranges', () => {
   })
 
   it('does not skip the first period of a range that starts on it', () => {
-    const filled = fillBuckets([{ ...zero, start: 30 }], 10, 10, 39)
+    const filled = fillBuckets([{ ...zero, start: 30 }], 10, 10, 39, noTotals)
     expect(filled.map((b) => b.start)).toEqual([10, 20, 30])
   })
 

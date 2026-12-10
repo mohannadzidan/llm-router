@@ -13,7 +13,17 @@ export interface Breakers {
 }
 
 /** Counts down on its own between the router's answers. Give it `key={retryInMs}` to restart it. */
-function Countdown({ model, retryInMs, onReset }: { model: string; retryInMs: number; onReset: () => void }) {
+function Countdown({
+  model,
+  retryInMs,
+  reason,
+  onReset,
+}: {
+  model: string
+  retryInMs: number
+  reason?: string
+  onReset: () => void
+}) {
   const [left, setLeft] = useState(retryInMs)
   useEffect(() => {
     const end = Date.now() + retryInMs
@@ -24,9 +34,10 @@ function Countdown({ model, retryInMs, onReset }: { model: string; retryInMs: nu
   if (left === 0) return null
   return (
     <span className="inline-flex items-center gap-1">
-      <Badge variant="destructive" className="tabular-nums">
+      <Badge variant="destructive" className="tabular-nums" title={reason}>
         Paused {formatCountdown(left)}
       </Badge>
+      {reason && <span className="text-xs text-muted-foreground">{reason}</span>}
       <Button variant="ghost" size="xs" aria-label={`Reset the pause on ${model}`} onClick={onReset}>
         <RiRestartLine /> Reset
       </Button>
@@ -43,6 +54,7 @@ export function PausedBadge({ breakers, provider, model }: { breakers: Breakers;
       key={paused.retryInMs}
       model={model}
       retryInMs={paused.retryInMs}
+      reason={paused.reason}
       onReset={() => breakers.reset(provider, model)}
     />
   )

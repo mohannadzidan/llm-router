@@ -11,7 +11,7 @@ import { ModelTable } from '@/usage/model-table'
 import { RequestList } from '@/usage/request-list'
 import { StatTiles } from '@/usage/stat-tiles'
 import { Empty, Failed, Loading } from '@/usage/status'
-import { REFRESH_MS } from './overview'
+import { REFRESH_MS } from './use-performance'
 import { sessionName } from './sessions'
 
 export function SessionDetailPage() {

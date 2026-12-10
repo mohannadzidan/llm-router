@@ -6,6 +6,7 @@ import { ModelRegistry } from './registry/model-registry'
 import { databaseRecorder } from './usage/recorder'
 import { fillCosts, priceHistory } from './usage/cost'
 import * as queries from './usage/queries'
+import { performance } from './usage/performance'
 import { KEY, makeApp } from './testing/app'
 import { failure, startFakeProvider, type Behavior, type FakeProvider } from './testing/fake-provider'
 import type { Config } from './config/types'
@@ -242,11 +243,67 @@ describe('usage queries', () => {
     expect(second.requests.map((r) => r.model)).toEqual(['x'])
 
     const page = { limit: 10, offset: 0 }
-    expect(queries.requests(db, 'b', {}, page, 'ok')).toMatchObject({ total: 0, requests: [] })
-    expect(queries.requests(db, 'b', {}, page, 'failed').total).toBe(1)
-    expect(queries.requests(db, 'b', {}, page, 500).total).toBe(1)
+    expect(queries.requests(db, 'b', {}, page, { status: 'ok' })).toMatchObject({ total: 0, requests: [] })
+    expect(queries.requests(db, 'b', {}, page, { status: 'failed' }).total).toBe(1)
+    expect(queries.requests(db, 'b', {}, page, { status: 500 }).total).toBe(1)
     // The codes on offer do not depend on the one chosen.
-    expect(queries.requests(db, 'b', {}, page, 'ok').statuses).toEqual([{ status: 500, count: 1 }])
+    expect(queries.requests(db, 'b', {}, page, { status: 'ok' }).statuses).toEqual([{ status: 500, count: 1 }])
+  })
+
+  it('filters requests by provider and model, and offers those that answered', () => {
+    const db = seeded()
+    const page = { limit: 10, offset: 0 }
+    const found = queries.requests(db, undefined, {}, page, { provider: 'p', model: 'y' })
+    expect(found.total).toBe(1)
+    expect(found.statuses).toEqual([{ status: 200, count: 1 }])
+    // So that another one can be chosen.
+    expect(found.models.map((m) => m.model)).toEqual(['x', 'y'])
+    expect(queries.requests(db, undefined, {}, page, { provider: 'other' }).total).toBe(0)
+  })
+
+  it('reports outcomes and speed per provider, model and name asked for', () => {
+    const db = openDatabase(':memory:')
+    let now = START
+    const recorder = databaseRecorder(db, () => now)
+    const add = (provider: string, status: number, firstTokenMs?: number) => {
+      const track = recorder.start({ api: 'openai', sessionId: null, requestedModel: 'chain', provider, model: 'm' })
+      const startedAt = now
+      if (firstTokenMs !== undefined) {
+        now += firstTokenMs
+        track.firstToken()
+        track.tokens({ output: 100 })
+        now += 2000
+      }
+      track.end(status)
+      now = startedAt
+    }
+    add('a', 429)
+    add('a', 504)
+    add('a', 499)
+    add('a', 200, 100)
+    add('b', 200, 300)
+
+    const report = performance(db, {}, 'day', 0)
+    expect(report.totals).toMatchObject({
+      attempts: 5,
+      outcomes: { ok: 2, rateLimited: 1, timedOut: 1, cancelled: 1 },
+      firstTokenMs: 200,
+      slowFirstTokenMs: 290,
+      tokensPerSecond: 50,
+    })
+    expect(report.providers.map((p) => [p.provider, p.attempts])).toEqual([
+      ['a', 4],
+      ['b', 1],
+    ])
+    expect(report.routes.map((r) => [r.requested, r.provider, r.attempts, r.ok])).toEqual([
+      ['chain', 'a', 4, 1],
+      ['chain', 'b', 1, 1],
+    ])
+
+    const narrowed = performance(db, {}, 'day', 0, 'b')
+    expect(narrowed.totals.attempts).toBe(1)
+    // The others stay on offer.
+    expect(narrowed.providerNames).toEqual(['a', 'b'])
   })
 
   it('filters by date range and starts days at the viewer midnight', () => {

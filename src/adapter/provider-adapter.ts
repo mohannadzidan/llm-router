@@ -18,6 +18,10 @@ export interface CallContext {
   signal?: AbortSignal
   timeouts: Timeouts
   fetch?: typeof fetch
+  /** Give up if a streamed answer has not started by then. */
+  firstTokenMs?: number
+  /** The answer has started. */
+  onFirstToken?: () => void
   /** Called once when a successful stream ends: with the failure if it broke off. */
   onStreamEnd: (failure?: Failure) => void
   /** Token counts, as soon as the provider reports them. */
@@ -28,6 +32,12 @@ export const NO_ANSWER = 'Provider sent no answer. Check that its base URL is th
 
 /** Parts after which the client has, or is about to have, output we cannot take back. */
 const OUTPUT_PARTS = new Set(['text-delta', 'reasoning-delta', 'tool-input-start', 'tool-call', 'finish'])
+
+/** Thinking sent in fields the SDK skips, as OpenAI-compatible servers do, is output all the same. */
+function hasRawOutput(part: Record<string, any>): boolean {
+  const delta = part.type === 'raw' ? part.rawValue?.choices?.[0]?.delta : undefined
+  return Boolean(delta?.reasoning_content || delta?.reasoning)
+}
 
 function createSdkModel(model: Model, fetch?: typeof globalThis.fetch): LanguageModel {
   const { apiKey, headers } = model
@@ -80,7 +90,11 @@ export async function callAdapter(
   }
   const providerOptions = model.reasoningEffort ? { openai: { reasoningEffort: model.reasoningEffort } } : undefined
   const sdkModel = createSdkModel(model, context.fetch)
-  const limit = deadline(context.signal, stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs)
+  const limit = deadline(
+    context.signal,
+    stream ? context.timeouts.firstOutputMs : context.timeouts.requestMs,
+    stream ? context.firstTokenMs : undefined,
+  )
 
   if (!stream) {
     try {
@@ -130,6 +144,15 @@ export async function callAdapter(
       }
     }
     limit.reset()
+    // A model that hides its thinking still says when it starts.
+    if (
+      part.type === 'reasoning-start' ||
+      (OUTPUT_PARTS.has(part.type) && part.type !== 'finish') ||
+      hasRawOutput(part)
+    ) {
+      limit.started()
+      context.onFirstToken?.()
+    }
     if (OUTPUT_PARTS.has(part.type)) first = part
   }
 

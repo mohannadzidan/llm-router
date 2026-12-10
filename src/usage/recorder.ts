@@ -1,5 +1,6 @@
-import { lte } from 'drizzle-orm'
+import { eq, lte } from 'drizzle-orm'
 import type { Db } from '../db'
+import type { Violation } from '../health/policies'
 import { requestDetails, usage } from '../db/schema'
 import { capturingFetch, redactor, type Exchange, type Hidden } from './exchange'
 import logger from '../logger'
@@ -27,6 +28,12 @@ export interface AttemptInfo {
 /** Collects what one attempt used; `end` writes it, once. */
 export interface Tracker {
   tokens: (tokens: Partial<Tokens>) => void
+  /** The answer has started. Only the first call counts. */
+  firstToken: () => void
+  /** Output tokens and how long they took to arrive, once an answer that started has ended. */
+  speed: () => { tokens: number; seconds: number } | undefined
+  /** A policy this attempt broke, which may only be known after `end`. */
+  violated: (violation: Violation | undefined) => void
   /** What to call the provider with, so that the exchange is on record. */
   fetch: typeof fetch
   end: (status: number, error?: string) => void
@@ -36,10 +43,20 @@ export interface UsageRecorder {
   start: (info: AttemptInfo, hidden?: Hidden) => Tracker
 }
 
+/** An answer that arrives in less than this came in one burst, which says nothing about speed. */
+export const MIN_TIMED_MS = 200
+
 /** How many requests keep their headers and bodies. */
 export const DETAILS_KEPT = 5000
 
-export const NO_TRACKING: Tracker = { tokens: () => {}, fetch: (input, init) => fetch(input, init), end: () => {} }
+export const NO_TRACKING: Tracker = {
+  tokens: () => {},
+  firstToken: () => {},
+  speed: () => undefined,
+  violated: () => {},
+  fetch: (input, init) => fetch(input, init),
+  end: () => {},
+}
 export const NO_RECORDER: UsageRecorder = { start: () => NO_TRACKING }
 
 export function sessionIdOf(headers: Record<string, unknown>): string | null {
@@ -74,8 +91,29 @@ export function databaseRecorder(db: Db, now: () => number = Date.now): UsageRec
       const startedAt = now()
       const total: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
       let ended = false
+      let rowId: number | undefined
+      const violations: Violation[] = []
+      let startedAnswering: number | undefined
       return {
         tokens: (tokens) => Object.assign(total, tokens),
+        firstToken: () => {
+          startedAnswering ??= now()
+        },
+        speed: () => {
+          if (startedAnswering === undefined) return undefined
+          const ms = now() - startedAnswering
+          return ms < MIN_TIMED_MS ? undefined : { tokens: total.output, seconds: ms / 1000 }
+        },
+        violated: (violation) => {
+          if (!violation) return
+          violations.push(violation)
+          if (rowId === undefined) return
+          try {
+            db.update(usage).set({ violations }).where(eq(usage.id, rowId)).run()
+          } catch (err) {
+            logger.error({ error: (err as Error).name }, 'Could not record usage')
+          }
+        },
         fetch: capturingFetch(exchange),
         end(status, error) {
           if (ended) return
@@ -93,10 +131,13 @@ export function databaseRecorder(db: Db, now: () => number = Date.now): UsageRec
                 cacheReadTokens: total.cacheRead,
                 cacheWriteTokens: total.cacheWrite,
                 status,
+                violations: violations.length > 0 ? violations : null,
                 durationMs: now() - startedAt,
+                firstTokenMs: startedAnswering === undefined ? null : startedAnswering - startedAt,
               })
               .returning({ id: usage.id })
               .get()
+            rowId = id
             if (exchange.url) saveDetails(db, id, exchange, hidden, status >= 400, error)
           } catch (err) {
             // Bookkeeping must never fail a request.

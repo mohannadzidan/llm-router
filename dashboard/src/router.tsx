@@ -2,23 +2,32 @@ import { createRootRoute, createRoute, createRouter } from '@tanstack/react-rout
 import { AppShell } from '@/layout/app-shell'
 import { parsePeriod, type Period } from '@/lib/range'
 import { ConfigPage } from '@/config/config-page'
-import { Overview } from '@/pages/overview'
+import { Insights } from '@/pages/insights'
+import { ModelInsights } from '@/pages/insights-models'
+import { ProviderInsights } from '@/pages/insights-providers'
 import { Requests } from '@/pages/requests'
 import { SessionDetailPage } from '@/pages/session-detail'
 import { Sessions } from '@/pages/sessions'
 
+export type Search = Partial<Period> & { provider?: string; model?: string }
+
 const rootRoute = createRootRoute({
   component: AppShell,
-  // The range lives in the URL, so it survives reloads and moving between pages.
-  validateSearch: (search: Record<string, unknown>): Partial<Period> =>
-    search.range === undefined ? {} : parsePeriod(search),
+  // The range and filters live in the URL, so they survive reloads and can be linked to.
+  validateSearch: (search: Record<string, unknown>): Search => ({
+    ...(search.range === undefined ? {} : parsePeriod(search)),
+    ...(typeof search.provider === 'string' && { provider: search.provider }),
+    ...(typeof search.model === 'string' && { model: search.model }),
+  }),
 })
 
 const page = <const P extends string>(path: P, component: () => React.ReactNode) =>
   createRoute({ getParentRoute: () => rootRoute, path, component })
 
 const routeTree = rootRoute.addChildren([
-  page('/', Overview),
+  page('/', Insights),
+  page('/insights/models', ModelInsights),
+  page('/insights/providers', ProviderInsights),
   page('/sessions', Sessions),
   page('/sessions/$sessionId', SessionDetailPage),
   page('/requests', Requests),

@@ -4,9 +4,11 @@ import { buildSdkOptions, type ChatRequest, type SdkOptions } from '../adapter/r
 import type { Timeouts } from './deadline'
 import { openAiFormat } from '../adapter/stream'
 import { unavailable, withFallback } from './fallback'
+import { sizeOf, withRoom } from './context-limit'
+import { settleStream, firstTokenMs } from './attempt'
 import logger from '../logger'
 import { subscriptionOf } from '../subscriptions'
-import { NO_TRACKING, type UsageRecorder, type Tracker } from '../usage/recorder'
+import { NO_TRACKING, type UsageRecorder, type Tokens, type Tracker } from '../usage/recorder'
 
 interface RouterError {
   type: 'error'
@@ -38,8 +40,8 @@ export async function route(
   if (all.length === 0) return error(400, `Unknown model: ${routerName}`, 'invalid_request_error')
 
   // Passthrough targets only speak the Anthropic format.
-  const targets = all.filter((m) => !subscriptionOf(m.provider) && m.provider !== 'anthropic-compatible')
-  if (targets.length === 0) {
+  const usable = all.filter((m) => !subscriptionOf(m.provider) && m.provider !== 'anthropic-compatible')
+  if (usable.length === 0) {
     return error(400, `Router '${routerName}' can only be used through /v1/messages`, 'invalid_request_error')
   }
 
@@ -53,8 +55,13 @@ export async function route(
   const { health } = registry
   const stream = request.stream === true
 
+  const size = sizeOf(JSON.stringify(request))
+  const room = withRoom(usable, registry.inputSizes.estimate(context.sessionId, size))
+  const { targets } = room
+  let skipped = room.skipped
+
   let tracker: Tracker = NO_TRACKING
-  const result = await withFallback<AdapterValue>(targets, health, async (model) => {
+  const result = await withFallback<AdapterValue>(targets, health, async (model, last) => {
     const track = context.usage.start(
       {
         api: 'openai',
@@ -67,6 +74,10 @@ export async function route(
       hiddenFor(model),
     )
     tracker = track
+    // Said once, on the first model that was tried instead.
+    track.violated(skipped)
+    skipped = undefined
+    const usageSeen: Partial<Tokens> = {}
     const attempt = await callAdapter(
       model,
       options,
@@ -75,18 +86,19 @@ export async function route(
         signal: context.signal,
         timeouts: context.timeouts,
         fetch: track.fetch,
-        onUsage: track.tokens,
-        onStreamEnd: (failure) => {
-          track.end(failure?.status ?? 200, failure?.message)
-          if (!failure) health.success(model)
-          else if (failure.kind === 'aborted' || failure.kind === 'client') health.release(model)
-          else health.failure(model, failure.kind, failure.retryAfterMs)
+        onUsage: (tokens) => {
+          track.tokens(tokens)
+          registry.inputSizes.learn(context.sessionId, size, Object.assign(usageSeen, tokens))
         },
+        onStreamEnd: (failure) => settleStream(health, model, track, failure),
+        onFirstToken: track.firstToken,
+        firstTokenMs: firstTokenMs(model, last),
       },
       openAiFormat(routerName),
     )
-    if (!attempt.ok) track.end(attempt.failure.status, attempt.failure.message)
-    return attempt
+    if (attempt.ok) return attempt
+    track.end(attempt.failure.status, attempt.failure.message)
+    return { ...attempt, violated: track.violated }
   })
 
   if (result.ok) {

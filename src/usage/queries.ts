@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, isNull, lt, sql, type SQL } from 'drizzle-orm'
 import type { Db } from '../db'
 import { requestDetails, usage } from '../db/schema'
+import { MIN_TIMED_MS } from './recorder'
 
 export interface Range {
   from?: number
@@ -103,10 +104,88 @@ export function session(db: Db, id: string, range: Range) {
   }
 }
 
-/** One page of requests, of one session or of all, with the status codes that can be filtered on. */
-export function requests(db: Db, id: string | undefined, range: Range, { limit, offset }: Page, status?: StatusFilter) {
+/** How long a failure counts as recent. */
+const RECENT_MS = 60_000
+/** Answers a model's typical timing is taken from. */
+const TIMED = 20
+
+const median = (values: number[]) => {
+  if (values.length === 0) return null
+  const sorted = values.toSorted((a, b) => a - b)
+  const half = sorted.length / 2
+  return (sorted[Math.floor(half)] + sorted[Math.ceil(half) - 1]) / 2
+}
+
+/**
+ * How each model is doing now: requests and failures of the last minute, and the typical
+ * time to first token and output speed of its latest streamed answers.
+ */
+export function modelMetrics(db: Db, now = Date.now()) {
+  const ended = sql`${usage.createdAt} + ${usage.durationMs}`
+  // What counts against a model: not a request that was itself at fault, or one its caller left.
+  const failed = sql<number>`coalesce(sum(${usage.status} in (401, 402, 403, 404, 408, 429) or ${usage.status} >= 500 or coalesce(${usage.violations}, '') like '%"output_rate"%'), 0)`
+  const recent = db
+    .select({ ...modelColumns, requests: totals.requests, failed })
+    .from(usage)
+    .where(and(gte(usage.createdAt, now - 3_600_000), sql`${ended} >= ${now - RECENT_MS}`))
+    .groupBy(usage.provider, usage.model)
+    .all()
+  const answers = db
+    .select()
+    .from(usage)
+    .where(and(sql`${usage.firstTokenMs} is not null`, lt(usage.status, 400)))
+    .orderBy(desc(usage.id))
+    .limit(2000)
+    .all()
+
+  const byModel = new Map<
+    string,
+    { provider: string; model: string; requests: number; failed: number; rows: typeof answers }
+  >()
+  const entry = ({ provider, model }: { provider: string; model: string }) => {
+    const key = `${provider}:${model}`
+    let found = byModel.get(key)
+    if (!found) byModel.set(key, (found = { provider, model, requests: 0, failed: 0, rows: [] }))
+    return found
+  }
+  for (const row of recent) Object.assign(entry(row), { requests: row.requests, failed: row.failed })
+  for (const row of answers) {
+    const { rows } = entry(row)
+    if (rows.length < TIMED) rows.push(row)
+  }
+
+  return [...byModel.values()].map(({ rows, ...model }) => ({
+    ...model,
+    firstTokenMs: median(rows.map((r) => r.firstTokenMs!)),
+    tokensPerSecond: median(
+      rows
+        .filter((r) => r.outputTokens > 0 && r.durationMs - r.firstTokenMs! >= MIN_TIMED_MS)
+        .map((r) => r.outputTokens / ((r.durationMs - r.firstTokenMs!) / 1000)),
+    ),
+  }))
+}
+
+export interface Served {
+  provider?: string
+  model?: string
+}
+
+const served = ({ provider, model }: Served) => [
+  ...(provider === undefined ? [] : [eq(usage.provider, provider)]),
+  ...(model === undefined ? [] : [eq(usage.model, model)]),
+]
+
+/** One page of requests, of one session or of all, with what they can be filtered on. */
+export function requests(
+  db: Db,
+  id: string | undefined,
+  range: Range,
+  { limit, offset }: Page,
+  { status, ...by }: Served & { status?: StatusFilter } = {},
+) {
   const all = id === undefined ? within(range) : within(range, ofSession(id))
-  const where = status === undefined ? all : and(all, withStatus(status))
+  const ofModel = and(all, ...served(by))
+  const where = status === undefined ? ofModel : and(ofModel, withStatus(status))
   return {
     requests: db
       .select()
@@ -120,10 +199,12 @@ export function requests(db: Db, id: string | undefined, range: Range, { limit, 
     statuses: db
       .select({ status: usage.status, count: totals.requests })
       .from(usage)
-      .where(all)
+      .where(ofModel)
       .groupBy(usage.status)
       .orderBy(usage.status)
       .all(),
+    // Not narrowed by the choice of model, so that another one can be chosen.
+    models: db.select(modelColumns).from(usage).where(all).groupBy(usage.provider, usage.model).all(),
   }
 }
 

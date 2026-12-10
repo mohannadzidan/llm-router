@@ -16,7 +16,7 @@ export function tokensFromAnthropic(usage: any): Partial<Tokens> {
 }
 
 /** Reads token counts from an Anthropic event stream passing by, without touching it. */
-export function usageScanner(onTokens: (tokens: Partial<Tokens>) => void) {
+export function usageScanner(onTokens: (tokens: Partial<Tokens>) => void, onStart?: () => void) {
   const decoder = new TextDecoder()
   let pending = ''
   return (bytes: Uint8Array) => {
@@ -24,6 +24,8 @@ export function usageScanner(onTokens: (tokens: Partial<Tokens>) => void) {
     const lines = pending.split('\n')
     pending = lines.pop()!
     for (const line of lines) {
+      // A block opening is the first of the answer, even one of thinking that stays hidden.
+      if (line.startsWith('data:') && line.includes('"content_block_start"')) onStart?.()
       // Skip the parse for the many events that carry no counts.
       if (!line.startsWith('data:') || !line.includes('"usage"')) continue
       try {

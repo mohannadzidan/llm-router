@@ -70,7 +70,14 @@ describe('lrclaude', () => {
     // No window was set, so Claude Code is left to its own.
     expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined()
     expect(args[1]).not.toContain(key)
-    expect(args.slice(2)).toEqual(['--resume'])
+    // The Agent tool takes no custom model, so there is a subagent type for each.
+    expect(args[2]).toBe('--agents')
+    expect(JSON.parse(args[3])).toMatchObject({ 'inkling-worker': { model: 'inkling' } })
+    expect(args[3]).not.toContain(key)
+    expect(args.slice(4)).toEqual(['--resume'])
+
+    const own = JSON.parse((await run(['--agents', '{}'])).stdout)
+    expect(own.args.filter((a: string) => a === '--agents')).toHaveLength(1)
   })
 
   it('tells Claude Code the smallest context window set on a model', async () => {

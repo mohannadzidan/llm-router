@@ -20,7 +20,8 @@
     "build:server": "tsc -p tsconfig.json",
     "dev:dashboard": "pnpm --filter dashboard dev",
     "test:dashboard": "pnpm --filter dashboard test",
-    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter dashboard typecheck",
+    "test:e2e": "pnpm --filter dashboard build && playwright test",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p e2e/tsconfig.json && pnpm --filter dashboard typecheck",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
@@ -41,6 +42,7 @@
     "zod": "4.3.6"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^25.6.0",
