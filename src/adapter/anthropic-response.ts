@@ -1,4 +1,4 @@
-import { safeToolId } from './anthropic-request'
+import { safeToolId, ROUTER_SIGNATURE } from './anthropic-request'
 import type { Format } from './format'
 
 const messageId = () => `msg_${Math.random().toString(36).slice(2, 14)}`
@@ -20,7 +20,7 @@ function stopReason(finishReason: string, usedTools: boolean) {
 /** A model may produce arguments that are not an object; the client then reports the tool error to it. */
 const toolInput = (input: unknown) => (input && typeof input === 'object' ? input : {})
 
-export function anthropicFormat(model: string): Format {
+export function anthropicFormat(model: string, thinking = true): Format {
   const message = (content: object[], stop_reason: string | null, usage: object) => ({
     id: messageId(),
     type: 'message',
@@ -33,9 +33,10 @@ export function anthropicFormat(model: string): Format {
   })
 
   return {
-    response(result) {
+    response(result, reasoning) {
       const calls = result.toolCalls ?? []
       const content = [
+        ...(thinking && reasoning ? [{ type: 'thinking', thinking: reasoning, signature: ROUTER_SIGNATURE }] : []),
         ...(result.text ? [{ type: 'text', text: result.text }] : []),
         ...calls.map((c: any) => ({
           type: 'tool_use',
@@ -49,13 +50,18 @@ export function anthropicFormat(model: string): Format {
 
     stream() {
       let index = 0
-      let textOpen = false
+      let open: 'text' | 'thinking' | undefined
       let usedTools = false
 
-      const closeText = () => {
-        if (!textOpen) return []
-        textOpen = false
-        return [{ type: 'content_block_stop', index: index++ }]
+      const close = () => {
+        if (!open) return []
+        const events: object[] =
+          open === 'thinking'
+            ? [{ type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: ROUTER_SIGNATURE } }]
+            : []
+        open = undefined
+        events.push({ type: 'content_block_stop', index: index++ })
+        return events
       }
 
       return {
@@ -64,9 +70,9 @@ export function anthropicFormat(model: string): Format {
         part(part) {
           switch (part.type) {
             case 'text-delta': {
-              const events: object[] = []
-              if (!textOpen) {
-                textOpen = true
+              const events: object[] = open === 'text' ? [] : close()
+              if (!open) {
+                open = 'text'
                 events.push({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } })
               }
               events.push({ type: 'content_block_delta', index, delta: { type: 'text_delta', text: part.text } })
@@ -74,7 +80,7 @@ export function anthropicFormat(model: string): Format {
             }
             // Calls are written whole: providers may interleave their pieces, which this format cannot.
             case 'tool-call': {
-              const events: object[] = closeText()
+              const events: object[] = close()
               usedTools = true
               events.push(
                 {
@@ -91,13 +97,30 @@ export function anthropicFormat(model: string): Format {
               )
               return events
             }
+            case 'reasoning-delta': {
+              if (!thinking || !part.text) return [{ type: 'ping' }]
+              const events: object[] = open === 'thinking' ? [] : close()
+              if (!open) {
+                open = 'thinking'
+                events.push({
+                  type: 'content_block_start',
+                  index,
+                  content_block: { type: 'thinking', thinking: '', signature: '' },
+                })
+              }
+              events.push({
+                type: 'content_block_delta',
+                index,
+                delta: { type: 'thinking_delta', thinking: part.text },
+              })
+              return events
+            }
             // Nothing to show yet, but the connection must not look idle.
-            case 'reasoning-delta':
             case 'tool-input-delta':
               return [{ type: 'ping' }]
             case 'finish':
               return [
-                ...closeText(),
+                ...close(),
                 {
                   type: 'message_delta',
                   delta: { stop_reason: stopReason(part.finishReason, usedTools), stop_sequence: null },

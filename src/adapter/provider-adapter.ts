@@ -33,10 +33,10 @@ export const NO_ANSWER = 'Provider sent no answer. Check that its base URL is th
 /** Parts after which the client has, or is about to have, output we cannot take back. */
 const OUTPUT_PARTS = new Set(['text-delta', 'reasoning-delta', 'tool-input-start', 'tool-call', 'finish'])
 
-/** Thinking sent in fields the SDK skips, as OpenAI-compatible servers do, is output all the same. */
-function hasRawOutput(part: Record<string, any>): boolean {
-  const delta = part.type === 'raw' ? part.rawValue?.choices?.[0]?.delta : undefined
-  return Boolean(delta?.reasoning_content || delta?.reasoning)
+/** OpenAI-compatible servers put thinking in one of two fields, neither of which the OpenAI SDK reads. */
+function reasoningIn(message: any): string | undefined {
+  const text = message?.reasoning_content || message?.reasoning
+  return typeof text === 'string' && text ? text : undefined
 }
 
 function createSdkModel(model: Model, fetch?: typeof globalThis.fetch): LanguageModel {
@@ -100,7 +100,10 @@ export async function callAdapter(
     try {
       const result = await generateText({ model: sdkModel, ...options, providerOptions, abortSignal: limit.signal })
       context.onUsage(tokensFromSdk(result.usage))
-      return { ok: true, value: { stream: false, body: format.response(result) } }
+      const reasoning =
+        result.reasoningText ||
+        (model.provider === 'openai' ? reasoningIn((result.response.body as any)?.choices?.[0]?.message) : undefined)
+      return { ok: true, value: { stream: false, body: format.response(result, reasoning) } }
     } catch (err) {
       return { ok: false, failure: limit.failure() ?? toFailure(err) }
     } finally {
@@ -126,6 +129,11 @@ export async function callAdapter(
       if (aborted) return { failure: aborted }
       if (done) return {}
       if (value.type === 'error') return { failure: toFailure(value.error) }
+      // Only for this SDK: the others read these fields themselves, and it would be sent twice.
+      if (value.type === 'raw' && model.provider === 'openai') {
+        const text = reasoningIn((value.rawValue as any)?.choices?.[0]?.delta)
+        if (text) return { part: { type: 'reasoning-delta', text } }
+      }
       return { part: value as Record<string, any> }
     } catch (err) {
       return { failure: limit.failure() ?? toFailure(err) }
@@ -145,11 +153,7 @@ export async function callAdapter(
     }
     limit.reset()
     // A model that hides its thinking still says when it starts.
-    if (
-      part.type === 'reasoning-start' ||
-      (OUTPUT_PARTS.has(part.type) && part.type !== 'finish') ||
-      hasRawOutput(part)
-    ) {
+    if (part.type === 'reasoning-start' || (OUTPUT_PARTS.has(part.type) && part.type !== 'finish')) {
       limit.started()
       context.onFirstToken?.()
     }

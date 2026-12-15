@@ -36,12 +36,19 @@ function targetsFor(registry: ModelRegistry, model: string): Model[] {
 /** For providers with their own API format: translate the request, then the answer back. */
 async function callTranslated(
   model: Model,
-  requested: string,
+  request: IncomingRequest['body'],
   options: SdkOptions,
   stream: boolean,
   context: PassthroughContext,
 ): Promise<Attempt<PassthroughValue>> {
-  const result = await callAdapter(model, options, stream, context, anthropicFormat(requested))
+  const thinking = request.thinking as { type?: string } | undefined
+  const result = await callAdapter(
+    model,
+    options,
+    stream,
+    context,
+    anthropicFormat(request.model, thinking?.type !== 'disabled'),
+  )
   if (!result.ok) return { ok: false, failure: result.failure }
 
   const { value } = result
@@ -181,7 +188,7 @@ export function registerMessagesRoute(
         }
         const attempt = await (PASSTHROUGH.has(model.provider)
           ? callPassthrough(model, incoming, context)
-          : callTranslated(model, body.model, options!, body.stream === true, context))
+          : callTranslated(model, body, options!, body.stream === true, context))
         if (attempt.ok) return attempt
         track.end(attempt.failure.status, attempt.failure.message)
         return { ...attempt, violated: track.violated }
