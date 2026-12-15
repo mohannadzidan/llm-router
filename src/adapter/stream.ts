@@ -19,6 +19,8 @@ export function chunkConverter(routerName: string) {
     switch (part.type) {
       case 'text-delta':
         return chunk({ content: part.text })
+      case 'reasoning-delta':
+        return part.text ? chunk({ reasoning_content: part.text }) : null
       case 'tool-input-start': {
         const index = toolIndexes.size
         toolIndexes.set(part.id, index)
@@ -41,7 +43,7 @@ export function chunkConverter(routerName: string) {
 
 export function openAiFormat(routerName: string): Format {
   return {
-    response: (result) => toCompletion(routerName, result),
+    response: (result, reasoning) => toCompletion(routerName, result, reasoning),
     stream() {
       const convert = chunkConverter(routerName)
       return {

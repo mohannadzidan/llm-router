@@ -232,7 +232,9 @@ Select it with `/model nvidia`, or start Claude Code with `ANTHROPIC_CUSTOM_MODE
 
 Listing such a target after `claude-subscription` in a router makes it a fallback for Claude. Nothing falls back to another model unless a router lists it.
 
-Translation drops what other models cannot use: thinking blocks, prompt-cache markers and server tools such as web search. Token counting is not available for these targets. Claude Code's docs do not support non-Claude models, so expect differences in tool use.
+A model's thinking is passed on as it streams: as `thinking` blocks on `/v1/messages` (unless the request has `thinking: {"type": "disabled"}`) and as `reasoning_content` on `/v1/chat/completions`. The router removes these blocks again if the conversation later goes to Claude.
+
+Translation drops what other models cannot use: thinking blocks in the history, prompt-cache markers and server tools such as web search. Token counting is not available for these targets. Claude Code's docs do not support non-Claude models, so expect differences in tool use.
 
 ---
 

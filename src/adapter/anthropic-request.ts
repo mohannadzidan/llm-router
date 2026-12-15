@@ -17,6 +17,23 @@ export interface AnthropicRequest {
   stream?: boolean
 }
 
+/** Signs thinking from other models, which Anthropic would reject if it came back in a history. */
+export const ROUTER_SIGNATURE = 'llm-router'
+
+/** The messages without the router's own thinking, or undefined if they have none. */
+export function withoutRouterThinking(messages: unknown): AnthropicRequest['messages'] | undefined {
+  if (!Array.isArray(messages)) return undefined
+  const ours = (b: Block) => b?.type === 'thinking' && b.signature === ROUTER_SIGNATURE
+  let changed = false
+  const kept = (messages as AnthropicRequest['messages']).flatMap((message) => {
+    if (!Array.isArray(message?.content) || !message.content.some(ours)) return [message]
+    changed = true
+    const content = message.content.filter((b) => !ours(b))
+    return content.length > 0 ? [{ ...message, content }] : []
+  })
+  return changed ? kept : undefined
+}
+
 const blocksOf = (content: string | Block[] | undefined): Block[] =>
   typeof content === 'string' ? [{ type: 'text', text: content }] : (content ?? [])
 

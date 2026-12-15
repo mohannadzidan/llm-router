@@ -16,7 +16,7 @@ export function mapUsage(usage: { inputTokens?: number; outputTokens?: number })
   return { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens }
 }
 
-export function toCompletion(routerName: string, result: GenerateTextResult<ToolSet, never>) {
+export function toCompletion(routerName: string, result: GenerateTextResult<ToolSet, never>, reasoning?: string) {
   const toolCalls = result.toolCalls ?? []
   const hasToolCalls = toolCalls.length > 0
   return {
@@ -30,6 +30,7 @@ export function toCompletion(routerName: string, result: GenerateTextResult<Tool
         message: {
           role: 'assistant' as const,
           content: hasToolCalls ? null : result.text || null,
+          ...(reasoning ? { reasoning_content: reasoning } : {}),
           ...(hasToolCalls
             ? {
                 tool_calls: toolCalls.map((tc) => ({

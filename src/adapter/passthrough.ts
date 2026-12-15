@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from 'http'
+import { withoutRouterThinking } from './anthropic-request'
 import type { Model } from '../registry/model-registry'
 import { subscriptionOf } from '../subscriptions'
 import { deadline, type Timeouts } from '../router/deadline'
@@ -138,10 +139,11 @@ export async function callPassthrough(
   )
   const base = model.provider === 'anthropic-compatible' ? anthropicRoot(model.baseUrl!) : context.anthropicUrl
   // Untouched unless the name differs: Anthropic's prompt cache depends on identical bytes.
+  const messages = withoutRouterThinking(request.body.messages)
   const body =
-    model.upstreamModel === request.body.model
+    model.upstreamModel === request.body.model && !messages
       ? request.raw
-      : Buffer.from(JSON.stringify({ ...request.body, model: model.upstreamModel }))
+      : Buffer.from(JSON.stringify({ ...request.body, ...(messages && { messages }), model: model.upstreamModel }))
 
   let streaming = false
   try {
