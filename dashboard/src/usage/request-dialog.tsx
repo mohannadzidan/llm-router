@@ -50,7 +50,7 @@ function Details({ data: { request, details } }: { data: RequestDetail }) {
             to="/sessions/$sessionId"
             params={{ sessionId: request.sessionId }}
             search={(previous) => previous}
-            className="text-primary hover:underline"
+            className="underline decoration-primary decoration-2 underline-offset-4"
           >
             Open session
           </Link>

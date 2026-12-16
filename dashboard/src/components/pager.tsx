@@ -1,4 +1,4 @@
-import { RiArrowLeftSLine, RiArrowRightSLine } from '@remixicon/react'
+import { CaretLeftIcon, CaretRightIcon } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { formatExact } from '@/lib/format'
 
@@ -14,13 +14,13 @@ export function Pager({ page, total, onChange }: { page: number; total: number; 
       </p>
       <div className="flex items-center gap-2">
         <Button variant="outline" size="sm" disabled={page === 0} onClick={() => onChange(Math.min(page, pages) - 1)}>
-          <RiArrowLeftSLine /> Previous
+          <CaretLeftIcon /> Previous
         </Button>
         <span className="tabular-nums">
           Page {formatExact(page + 1)} of {formatExact(pages)}
         </span>
         <Button variant="outline" size="sm" disabled={page + 1 >= pages} onClick={() => onChange(page + 1)}>
-          Next <RiArrowRightSLine />
+          Next <CaretRightIcon />
         </Button>
       </div>
     </nav>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { RiRestartLine } from '@remixicon/react'
+import { ArrowCounterClockwiseIcon } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatCountdown } from '@/lib/format'
@@ -39,7 +39,7 @@ function Countdown({
       </Badge>
       {reason && <span className="text-xs text-muted-foreground">{reason}</span>}
       <Button variant="ghost" size="xs" aria-label={`Reset the pause on ${model}`} onClick={onReset}>
-        <RiRestartLine /> Reset
+        <ArrowCounterClockwiseIcon /> Reset
       </Button>
     </span>
   )

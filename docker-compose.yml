@@ -1,7 +1,7 @@
 services:
   router:
     build: .
-    image: llm-router
+    image: physar
     restart: unless-stopped
     ports:
       # Reachable from this machine only. The router is not hardened for the internet.

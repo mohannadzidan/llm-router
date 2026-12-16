@@ -28,7 +28,7 @@ describe('GET /v1/models', () => {
     expect(body.object).toBe('list')
     expect(body.data).toHaveLength(1)
     expect(body.data[0].id).toBe('fast')
-    expect(body.data[0].owned_by).toBe('llm-router')
+    expect(body.data[0].owned_by).toBe('physar')
   })
 })
 

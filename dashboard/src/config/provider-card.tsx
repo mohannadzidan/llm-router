@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RiAddLine, RiDeleteBinLine, RiMagicLine, RiPencilLine } from '@remixicon/react'
+import { PlusIcon, TrashIcon, MagicWandIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -94,7 +94,7 @@ export function ProviderCard({
             aria-label={`Edit provider ${subscription?.label ?? reference}`}
             onClick={onEdit}
           >
-            <RiPencilLine />
+            <PencilSimpleIcon />
           </Button>
           <Button
             variant="ghost"
@@ -102,7 +102,7 @@ export function ProviderCard({
             aria-label={`Remove provider ${subscription?.label ?? reference}`}
             onClick={onRemove}
           >
-            <RiDeleteBinLine />
+            <TrashIcon />
           </Button>
         </CardAction>
       </CardHeader>
@@ -122,12 +122,12 @@ export function ProviderCard({
         )}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={onAddModel}>
-            <RiAddLine /> Add model
+            <PlusIcon /> Add model
           </Button>
           <ModelImport provider={provider} onImport={onImport} />
           {incomplete.length > 0 && (
             <Button variant="outline" size="sm" disabled={filling} onClick={fill}>
-              <RiMagicLine /> {filling ? 'Looking up…' : 'Fill in context windows'}
+              <MagicWandIcon /> {filling ? 'Looking up…' : 'Fill in context windows'}
             </Button>
           )}
         </div>

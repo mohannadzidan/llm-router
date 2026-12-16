@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RiArrowDownLine, RiArrowUpLine, RiCloseLine } from '@remixicon/react'
+import { ArrowDownIcon, ArrowUpIcon, XIcon } from '@phosphor-icons/react'
 import { Choice } from '@/components/choice'
 import { FormDialog, type Outcome } from '@/components/form-dialog'
 import { ModelRef } from '@/components/model-name'
@@ -65,7 +65,7 @@ export function ChainDialog({
                 disabled={i === 0}
                 onClick={() => set(move(chain.targets, i, i - 1))}
               >
-                <RiArrowUpLine />
+                <ArrowUpIcon />
               </Button>
               <Button
                 type="button"
@@ -75,7 +75,7 @@ export function ChainDialog({
                 disabled={i === chain.targets.length - 1}
                 onClick={() => set(move(chain.targets, i, i + 1))}
               >
-                <RiArrowDownLine />
+                <ArrowDownIcon />
               </Button>
               <Button
                 type="button"
@@ -84,7 +84,7 @@ export function ChainDialog({
                 aria-label={`Remove ${target}`}
                 onClick={() => set(chain.targets.filter((t) => t !== target))}
               >
-                <RiCloseLine />
+                <XIcon />
               </Button>
             </li>
           ))}

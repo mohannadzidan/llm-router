@@ -12,7 +12,7 @@ RUN pnpm build
 
 FROM base
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=28799 DATA_DIR=/app/data LOG_FORMAT=json
-RUN pnpm install --frozen-lockfile --prod --filter llm-router
+RUN pnpm install --frozen-lockfile --prod --filter physar
 COPY drizzle drizzle
 COPY --from=build /app/dist dist
 COPY --from=build /app/dashboard/dist dashboard/dist

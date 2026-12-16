@@ -81,7 +81,7 @@ export const test = base.extend<{ router: Router }>({
   // oxlint-disable-next-line no-empty-pattern
   router: async ({}, use) => {
     if (!fs.existsSync(DASHBOARD)) throw new Error('Build the dashboard first: pnpm test:e2e does it')
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-router-e2e-'))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'physar-e2e-'))
     const router = await startRouter(dir)
     await use(router)
     await router.close()

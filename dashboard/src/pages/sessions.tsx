@@ -65,7 +65,7 @@ export function Sessions() {
                         params={{ sessionId: session.sessionId }}
                         search={(previous) => previous}
                         title={session.sessionId}
-                        className="font-mono font-medium text-primary hover:underline"
+                        className="font-mono font-medium underline decoration-primary decoration-2 underline-offset-4"
                       >
                         {sessionName(session.sessionId)}
                       </Link>

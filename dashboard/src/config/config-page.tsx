@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RiAddLine } from '@remixicon/react'
+import { PlusIcon } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { FormDialog, type Outcome } from '@/components/form-dialog'
 import { Button } from '@/components/ui/button'
@@ -229,7 +229,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
           />
         ))}
         <Button variant="outline" className="self-start" onClick={() => setOpen({ kind: 'provider' })}>
-          <RiAddLine /> Add provider
+          <PlusIcon /> Add provider
         </Button>
       </TabsContent>
 
@@ -247,7 +247,7 @@ function Editor({ initial }: { initial: ConfigResponse }) {
           />
         ))}
         <Button variant="outline" className="self-start" onClick={() => setOpen({ kind: 'chain' })}>
-          <RiAddLine /> Add chain
+          <PlusIcon /> Add chain
         </Button>
       </TabsContent>
       {dialog()}

@@ -1,7 +1,10 @@
+<p align="center"><img src="dashboard/public/logo.png" alt="" width="128" /></p>
 
+# Physar
 
+**One API for all your AI models. Cut a path, it finds another.**
 
-In nature, ants are fault-tolerant routers. When a path is blocked, they don't stop — they instantly reroute and the rest of the colony never notices. That's the only behavior this tool implements, applied to LLM API calls.
+Physar is named after *Physarum polycephalum*, a slime mold with no brain that is remarkably good at routing. Cut one of its paths and it grows another way to the food. Physar does that for LLM API calls: when a model is slow, rate limited or down, the next one answers.
 
 ## How It Works
 
@@ -339,8 +342,8 @@ Returns an OpenAI-compatible list of the fallback chains, followed by the models
 {
   "object": "list",
   "data": [
-    { "id": "smart", "object": "model", "created": 1700000000, "owned_by": "llm-router" },
-    { "id": "fast",  "object": "model", "created": 1700000000, "owned_by": "llm-router" }
+    { "id": "smart", "object": "model", "created": 1700000000, "owned_by": "physar" },
+    { "id": "fast",  "object": "model", "created": 1700000000, "owned_by": "physar" }
   ]
 }
 ```
@@ -383,7 +386,7 @@ Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI
 
 ## Security Notes
 
-`llm-router` is intended for local use. It listens on `127.0.0.1` by default and is not hardened for public internet exposure.
+Physar is intended for local use. It listens on `127.0.0.1` by default and is not hardened for public internet exposure.
 
 - Keep `providers.yaml` and `.env` out of version control. Both are in `.gitignore`.
 - API keys are never logged. Log entries that reference a key use only its last 4 characters.

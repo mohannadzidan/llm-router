@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
-import { RiArrowLeftLine } from '@remixicon/react'
+import { ArrowLeftIcon } from '@phosphor-icons/react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { PageHeader } from '@/layout/page-header'
 import { RangePicker, usePeriod } from '@/layout/range-picker'
@@ -29,7 +29,7 @@ export function SessionDetailPage() {
         search={(previous) => previous}
         className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
       >
-        <RiArrowLeftLine className="size-4" /> All sessions
+        <ArrowLeftIcon className="size-4" /> All sessions
       </Link>
       <PageHeader
         title={sessionName(sessionId)}

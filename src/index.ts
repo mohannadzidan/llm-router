@@ -50,7 +50,7 @@ async function main() {
   const host = process.env.HOST ?? '127.0.0.1'
   try {
     await app.listen({ port, host })
-    logger.info(`LLM Router listening on ${host}:${port}`)
+    logger.info(`Physar listening on ${host}:${port}`)
     // Not awaited: the catalog may be slow, and nothing depends on it to serve.
     priceHistory(db, registry).catch((err) => logger.warn({ error: err.message }, 'Could not price past requests'))
   } catch (err) {

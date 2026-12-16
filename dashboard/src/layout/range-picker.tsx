@@ -1,5 +1,5 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { RiRefreshLine } from '@remixicon/react'
+import { ArrowsClockwiseIcon } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { isDay, RANGES, toDay, type Period, type RangeKey } from '@/lib/range'
@@ -54,7 +54,7 @@ export function RangePicker({ onRefresh }: { onRefresh: () => void }) {
         </div>
       )}
       <Button variant="outline" size="icon" aria-label="Refresh" onClick={onRefresh}>
-        <RiRefreshLine />
+        <ArrowsClockwiseIcon />
       </Button>
     </>
   )

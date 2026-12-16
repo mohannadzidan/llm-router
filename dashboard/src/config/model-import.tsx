@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RiDownloadCloudLine, RiLoader4Line } from '@remixicon/react'
+import { CloudArrowDownIcon, CircleNotchIcon } from '@phosphor-icons/react'
 import { Errors, type Outcome } from '@/components/form-dialog'
 import { Button } from '@/components/ui/button'
 import {
@@ -75,7 +75,7 @@ export function ModelImport({
   return (
     <>
       <Button variant="outline" size="sm" onClick={load}>
-        <RiDownloadCloudLine /> Fetch models
+        <CloudArrowDownIcon /> Fetch models
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg">
@@ -95,7 +95,7 @@ export function ModelImport({
           )}
           {!fetched.models && !fetched.error && (
             <p className="flex items-center gap-2 py-8 text-sm text-muted-foreground" aria-busy="true">
-              <RiLoader4Line className="size-4 animate-spin" /> Fetching…
+              <CircleNotchIcon className="size-4 animate-spin" /> Fetching…
             </p>
           )}
           {fetched.models && (

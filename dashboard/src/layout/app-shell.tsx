@@ -1,28 +1,27 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import {
-  RiBarChartBoxLine,
-  RiChat3Line,
-  RiCpuLine,
-  RiExchangeLine,
-  RiLogoutBoxRLine,
-  RiMoonLine,
-  RiRouteLine,
-  RiServerLine,
-  RiSettings3Line,
-  RiSunLine,
-} from '@remixicon/react'
+  ChartBarIcon,
+  ChatCircleIcon,
+  CpuIcon,
+  ArrowsLeftRightIcon,
+  SignOutIcon,
+  MoonIcon,
+  HardDrivesIcon,
+  GearIcon,
+  SunIcon,
+} from '@phosphor-icons/react'
 import { Toaster } from 'sonner'
 import { useTheme } from '@/components/theme-provider'
 import { Button } from '@/components/ui/button'
 import { clearKey } from '@/lib/api'
 
 const NAV = [
-  { to: '/', label: 'Insights', icon: RiBarChartBoxLine },
-  { to: '/insights/models', label: 'Models', icon: RiCpuLine, sub: true },
-  { to: '/insights/providers', label: 'Providers', icon: RiServerLine, sub: true },
-  { to: '/sessions', label: 'Sessions', icon: RiChat3Line },
-  { to: '/requests', label: 'Requests', icon: RiExchangeLine },
-  { to: '/configuration', label: 'Configuration', icon: RiSettings3Line },
+  { to: '/', label: 'Insights', icon: ChartBarIcon },
+  { to: '/insights/models', label: 'Models', icon: CpuIcon, sub: true },
+  { to: '/insights/providers', label: 'Providers', icon: HardDrivesIcon, sub: true },
+  { to: '/sessions', label: 'Sessions', icon: ChatCircleIcon },
+  { to: '/requests', label: 'Requests', icon: ArrowsLeftRightIcon },
+  { to: '/configuration', label: 'Configuration', icon: GearIcon },
 ] as const
 
 export function AppShell() {
@@ -34,10 +33,8 @@ export function AppShell() {
     <div className="min-h-svh md:grid md:grid-cols-[15rem_1fr]">
       <aside className="sticky top-0 z-20 flex items-center gap-1 border-b bg-card/80 p-3 backdrop-blur md:h-svh md:flex-col md:items-stretch md:border-r md:border-b-0 md:p-4">
         <div className="mr-3 flex items-center gap-2.5 md:mr-0 md:mb-6 md:px-2">
-          <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <RiRouteLine className="size-4.5" />
-          </span>
-          <span className="hidden font-heading text-base font-semibold sm:block">LLM Router</span>
+          <img src="/logo.png" alt="" className="size-10" />
+          <span className="hidden font-heading text-base font-semibold sm:block">Physar</span>
         </div>
         <nav aria-label="Main" className="flex gap-1 md:flex-col">
           {NAV.map((item) => (
@@ -48,12 +45,18 @@ export function AppShell() {
               search={({ range, from, to }) => ({ range, from, to })}
               activeOptions={{ exact: item.to === '/', includeSearch: false }}
               aria-label={item.label}
-              className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-accent data-[status=active]:text-accent-foreground ${
+              className={`group flex items-center gap-1.5 rounded-lg p-1 text-sm font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[status=active]:font-semibold data-[status=active]:text-foreground ${
                 'sub' in item ? 'md:ml-6 md:py-1.5' : ''
               }`}
             >
-              <item.icon className="size-4.5" />
-              <span className="hidden md:block">{item.label}</span>
+              {({ isActive }) => (
+                <>
+                  <span className="flex h-7 w-9 items-center justify-center rounded-full transition-colors group-hover:bg-muted group-data-[status=active]:bg-primary group-data-[status=active]:text-primary-foreground md:w-11">
+                    <item.icon className="size-5" weight={isActive ? 'fill' : 'regular'} />
+                  </span>
+                  <span className="hidden md:block">{item.label}</span>
+                </>
+              )}
             </Link>
           ))}
         </nav>
@@ -64,7 +67,7 @@ export function AppShell() {
             aria-label={dark ? 'Use light theme' : 'Use dark theme'}
             onClick={() => setTheme(dark ? 'light' : 'dark')}
           >
-            {dark ? <RiSunLine /> : <RiMoonLine />}
+            {dark ? <SunIcon /> : <MoonIcon />}
           </Button>
           <Button
             variant="ghost"
@@ -75,7 +78,7 @@ export function AppShell() {
               location.reload()
             }}
           >
-            <RiLogoutBoxRLine />
+            <SignOutIcon />
           </Button>
         </div>
       </aside>

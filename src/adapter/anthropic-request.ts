@@ -18,6 +18,7 @@ export interface AnthropicRequest {
 }
 
 /** Signs thinking from other models, which Anthropic would reject if it came back in a history. */
+// Keeps the app's old name: it is stored in existing conversations, and is how they are recognized.
 export const ROUTER_SIGNATURE = 'llm-router'
 
 /** The messages without the router's own thinking, or undefined if they have none. */

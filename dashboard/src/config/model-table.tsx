@@ -1,4 +1,4 @@
-import { RiDeleteBinLine, RiPencilLine } from '@remixicon/react'
+import { TrashIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -127,7 +127,7 @@ export function ModelTable({
                 </TableCell>
                 <TableCell className="text-right">
                   <Button variant="ghost" size="icon-sm" aria-label={`Edit ${model.name}`} onClick={() => onEdit(i)}>
-                    <RiPencilLine />
+                    <PencilSimpleIcon />
                   </Button>
                   <Button
                     variant="ghost"
@@ -135,7 +135,7 @@ export function ModelTable({
                     aria-label={`Remove ${model.name}`}
                     onClick={() => onRemove(i)}
                   >
-                    <RiDeleteBinLine />
+                    <TrashIcon />
                   </Button>
                 </TableCell>
               </TableRow>

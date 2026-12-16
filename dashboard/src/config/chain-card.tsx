@@ -1,4 +1,4 @@
-import { RiDeleteBinLine, RiPencilLine } from '@remixicon/react'
+import { TrashIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { ModelRef } from '@/components/model-name'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -22,10 +22,10 @@ export function ChainCard({
         <CardTitle className="font-mono break-all">{chain.name}</CardTitle>
         <CardAction className="flex gap-1">
           <Button variant="ghost" size="icon-sm" aria-label={`Edit chain ${chain.name}`} onClick={onEdit}>
-            <RiPencilLine />
+            <PencilSimpleIcon />
           </Button>
           <Button variant="ghost" size="icon-sm" aria-label={`Remove chain ${chain.name}`} onClick={onRemove}>
-            <RiDeleteBinLine />
+            <TrashIcon />
           </Button>
         </CardAction>
       </CardHeader>

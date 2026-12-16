@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RiDeleteBinLine } from '@remixicon/react'
+import { TrashIcon } from '@phosphor-icons/react'
 import { Choice } from '@/components/choice'
 import { InfoTip } from '@/components/info-tip'
 import { Button } from '@/components/ui/button'
@@ -91,7 +91,7 @@ export function PolicyEditor({
                   aria-label={`Remove the policy ${kind.label}`}
                   onClick={() => drop(type)}
                 >
-                  <RiDeleteBinLine />
+                  <TrashIcon />
                 </Button>
               )}
             </div>

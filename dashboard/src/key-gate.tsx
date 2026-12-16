@@ -28,7 +28,8 @@ export function KeyGate({ children }: { children: ReactNode }) {
     <main className="flex min-h-svh items-center justify-center p-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>LLM Router</CardTitle>
+          <img src="/logo.png" alt="" className="mb-2 size-16" />
+          <CardTitle>Physar</CardTitle>
           <CardDescription>
             Run <code className="font-mono">lrclaude --gateway-key</code> to see it.
           </CardDescription>

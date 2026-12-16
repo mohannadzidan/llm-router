@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { RiInboxLine } from '@remixicon/react'
+import { TrayIcon } from '@phosphor-icons/react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -34,7 +34,7 @@ export function Failed({ message, retry }: { message: string; retry: () => void 
 export function Empty({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed py-16 text-center">
-      <RiInboxLine className="size-8 text-muted-foreground" />
+      <TrayIcon className="size-8 text-muted-foreground" />
       <p className="font-heading font-medium">{title}</p>
       <p className="max-w-sm text-sm text-muted-foreground">{children}</p>
     </div>

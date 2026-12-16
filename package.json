@@ -1,7 +1,7 @@
 {
-  "name": "llm-router",
+  "name": "physar",
   "version": "1.0.0",
-  "description": "",
+  "description": "One API for all your AI models, with automatic fallback when a provider is slow, rate limited or down.",
   "keywords": [],
   "license": "ISC",
   "author": "",

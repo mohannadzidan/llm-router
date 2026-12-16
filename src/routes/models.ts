@@ -10,7 +10,7 @@ export function registerModelsRoute(app: FastifyInstance, registry: ModelRegistr
         id: name,
         object: 'model',
         created: startupTime,
-        owned_by: 'llm-router',
+        owned_by: 'physar',
       })),
     })
   })
