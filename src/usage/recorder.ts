@@ -6,6 +6,7 @@ import { capturingFetch, redactor, type Exchange, type Hidden } from './exchange
 import logger from '../logger'
 import type { Price } from '../config/types'
 import { costOf } from './cost'
+import type { Caller } from '../apps'
 
 export interface Tokens {
   /** Input that was neither read from nor written to a prompt cache. */
@@ -18,6 +19,9 @@ export interface Tokens {
 export interface AttemptInfo {
   api: 'openai' | 'anthropic'
   sessionId: string | null
+  /** The app and key that asked, once apps are in use. */
+  appId?: number
+  keyId?: number
   requestedModel: string
   provider: string
   model: string
@@ -57,10 +61,17 @@ export const NO_TRACKING: Tracker = {
   fetch: (input, init) => fetch(input, init),
   end: () => {},
 }
+/** A recorder that notes who is asking on everything it records. */
+export function recordingFor(base: UsageRecorder, caller: Caller | undefined): UsageRecorder {
+  if (!caller) return base
+  return { start: (info, hidden) => base.start({ ...info, appId: caller.appId, keyId: caller.keyId }, hidden) }
+}
+
 export const NO_RECORDER: UsageRecorder = { start: () => NO_TRACKING }
 
 export function sessionIdOf(headers: Record<string, unknown>): string | null {
-  const value = headers['x-claude-code-session-id']
+  // A client's own header wins over Claude Code's.
+  const value = [headers['x-session-id'], headers['x-claude-code-session-id']].find((v) => typeof v === 'string' && v)
   return typeof value === 'string' && value ? value.slice(0, 200) : null
 }
 

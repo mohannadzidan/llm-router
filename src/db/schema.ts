@@ -94,9 +94,41 @@ export const usage = sqliteTable(
     violations: text('violations', { mode: 'json' }).$type<Violation[]>(),
     /** Estimated at the model's price when it was recorded; null when it had none. */
     costUsd: real('cost_usd'),
+    /** The app and key that made the request; null before apps existed. Kept when they are deleted. */
+    appId: integer('app_id'),
+    keyId: integer('key_id'),
   },
-  (table) => [index('usage_created_at').on(table.createdAt), index('usage_session').on(table.sessionId)],
+  (table) => [
+    index('usage_created_at').on(table.createdAt),
+    index('usage_session').on(table.sessionId),
+    index('usage_app').on(table.appId, table.createdAt),
+  ],
 )
+
+/** A program that calls the gateway, with what it may spend. */
+export const apps = sqliteTable('apps', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull().unique(),
+  /** US dollars per period. */
+  quotaUsd: real('quota_usd').notNull(),
+  /** Day of the month (1 to 28, UTC) on which spending starts again from zero. */
+  resetDay: integer('reset_day').notNull().default(1),
+  createdAt: integer('created_at').notNull(),
+})
+
+/** Only a hash of the key is kept: it is shown once, when made. */
+export const apiKeys = sqliteTable('api_keys', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  appId: integer('app_id')
+    .notNull()
+    .references(() => apps.id, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  hash: text('hash').notNull().unique(),
+  /** The first characters, to tell keys apart. */
+  prefix: text('prefix').notNull(),
+  createdAt: integer('created_at').notNull(),
+  revokedAt: integer('revoked_at'),
+})
 
 /**
  * What was exchanged with the provider, with secrets masked. Bodies, which hold prompts,

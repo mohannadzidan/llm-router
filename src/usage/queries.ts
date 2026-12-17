@@ -6,6 +6,8 @@ import { MIN_TIMED_MS } from './recorder'
 export interface Range {
   from?: number
   to?: number
+  /** Only this app's requests. */
+  app?: number
 }
 
 /** Stands for requests that came without a session id. */
@@ -25,8 +27,9 @@ const totals = {
 
 const modelColumns = { provider: usage.provider, model: usage.model }
 
-const within = ({ from, to }: Range, ...more: SQL[]) =>
+const within = ({ from, to, app }: Range, ...more: SQL[]) =>
   and(
+    app === undefined ? undefined : eq(usage.appId, app),
     from === undefined ? undefined : gte(usage.createdAt, from),
     to === undefined ? undefined : lt(usage.createdAt, to),
     ...more,

@@ -36,11 +36,34 @@ export interface RequestRow {
   /** The policies this request broke. */
   violations: Array<{ policy: PolicyType; message: string }> | null
   costUsd: number | null
+  appId: number | null
 }
 
 export interface SessionDetail {
   totals: Totals
   byModel: ModelTotals[]
+}
+
+export interface AppKey {
+  id: number
+  label: string
+  prefix: string
+  createdAt: number
+  revokedAt: number | null
+  /** Spent this period. */
+  spent: number
+}
+
+export interface GatewayApp {
+  id: number
+  name: string
+  quotaUsd: number
+  resetDay: number
+  /** When this period began and when it ends. */
+  since: number
+  resetsAt: number
+  spent: number
+  keys: AppKey[]
 }
 
 export interface RequestPage {

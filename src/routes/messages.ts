@@ -18,7 +18,14 @@ import { sizeOf, withRoom } from '../router/context-limit'
 import { settleStream, firstTokenMs } from '../router/attempt'
 import logger from '../logger'
 import { claimedBy, subscriptionOf, SUBSCRIPTION_TYPES } from '../subscriptions'
-import { NO_TRACKING, sessionIdOf, type Tokens, type Tracker, type UsageRecorder } from '../usage/recorder'
+import {
+  NO_TRACKING,
+  recordingFor,
+  sessionIdOf,
+  type Tokens,
+  type Tracker,
+  type UsageRecorder,
+} from '../usage/recorder'
 
 const PASSTHROUGH = new Set(['anthropic', 'anthropic-compatible', ...SUBSCRIPTION_TYPES])
 
@@ -158,7 +165,7 @@ export function registerMessagesRoute(
         // Counting tokens uses none, so it is not a request worth listing.
         const track = counting
           ? NO_TRACKING
-          : usage.start(
+          : recordingFor(usage, request.caller).start(
               {
                 api: 'anthropic',
                 sessionId: sessionIdOf(request.headers),

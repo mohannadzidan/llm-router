@@ -182,15 +182,15 @@ The router also serves Anthropic's `POST /v1/messages`, so Claude Code can use i
 
 ```sh
 # the router
-GATEWAY_KEY=<long random string> pnpm dev
+pnpm dev
 
-# Claude Code
+# Claude Code, with a key made under Apps in the dashboard
 ANTHROPIC_BASE_URL=http://127.0.0.1:28799 \
-ANTHROPIC_CUSTOM_HEADERS="x-gateway-key: <the same string>" \
+ANTHROPIC_CUSTOM_HEADERS="x-gateway-key: phk_…" \
 claude
 ```
 
-Do not set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`: either replaces your subscription login.
+Do not set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`: either replaces your subscription login, which is why the app key goes in a header here. (`lrclaude` does all of this for you.)
 
 To fall back to the same model on another platform, define a router named after the model:
 
@@ -332,6 +332,80 @@ When a `provider:model` reference matches multiple `providers.yaml` entries (sam
 
 ---
 
+## Beyond the OpenAI and Anthropic APIs
+
+The two endpoints follow their specs. What follows is what Physar adds on top: how a call is authenticated, metered and grouped.
+
+### Keys: gateway key and app keys
+
+| Key | Where it comes from | What it opens |
+|---|---|---|
+| **Gateway key** | `data/gateway.key` (`lrclaude --gateway-key` prints it) | The dashboard and its `/api`. **Not** `/v1`: it gets `401`. |
+| **App key** (`phk_…`) | Dashboard, **Apps** > an app > **New key** | `/v1/chat/completions`, `/v1/messages` and `/v1/models`. Not `/api`. Sent as `Authorization: Bearer`. |
+
+An app key is shown once, when it is made; only a hash is kept. Revoke a key in the dashboard and it stops working at once. Make one key per deployment or machine, so that you can revoke them one at a time and see what each spent.
+
+**Sending the key.** Like any provider, as a bearer token. This works on every `/v1` route and with any OpenAI or Anthropic SDK:
+
+```bash
+curl http://127.0.0.1:28799/v1/chat/completions \
+  -H "Authorization: Bearer phk_…" \
+  -H "content-type: application/json" \
+  -d '{"model": "smart", "messages": [{"role": "user", "content": "hi"}]}'
+```
+
+- **OpenAI SDK:** `api_key="phk_…"`, `base_url="http://127.0.0.1:28799/v1"`.
+- **Anthropic SDK:** `api_key="phk_…"` (sent as `x-api-key`), `base_url="http://127.0.0.1:28799"`. `Authorization: Bearer` works too.
+- **`x-gateway-key: phk_…`** is accepted as well. It is the way to send the key when `Authorization` is taken, see below.
+- Keys are recognised by their `phk_` prefix, so `Authorization` can still carry something else: on `/v1/messages` it carries your **Claude login** for the Claude subscription, which is passed to Anthropic. A bearer token that does not start with `phk_` is treated as that login, so use `x-gateway-key` (or `x-api-key`) for the app key in that case. This is what Claude Code does: `ANTHROPIC_CUSTOM_HEADERS="x-gateway-key: phk_…"` (`lrclaude` sets it for you).
+- An app key is never forwarded to a provider, wherever it was sent.
+
+| Condition | Status | Error `type` |
+|---|---|---|
+| Missing, unknown or revoked key | `401` | `authentication_error` |
+| The app has used its quota for the period | `429` | `insufficient_quota` |
+
+Both use the body `{"error": {"message": "...", "type": "..."}}`. The `429` has no `retry-after`: it lasts until the reset day or until the quota is raised, so a client should not keep retrying.
+
+### Apps and quotas
+
+An app has a name, a quota in US dollars and a reset day (1 to 28, UTC).
+
+- Spend is the **estimated cost** of its requests since the last reset day at midnight UTC (see [Estimated cost](#estimated-cost)). On the reset day it starts again from zero; there is no carry-over.
+- The quota is checked before a request starts and spend is added when it ends. Requests already running are not cut off, so an app can end a little over its quota.
+- Requests to a model with no price cost $0, so a quota does not limit them.
+- Editing the quota takes effect on the next request, so raising it unblocks an app straight away.
+- Deleting an app revokes its keys. Its past requests stay on record, shown by number if the app is gone.
+- `/v1/messages/count_tokens` and `/v1/models` do not count against the quota.
+- On first start the router makes an app called `lrclaude` ($1000 quota, edit it as you like) with a key in `data/lrclaude.key`, which `lrclaude` uses. If that key is deleted or revoked, a new one is made on the next start.
+
+The dashboard's **Apps** page shows spend against quota, per app and per key. The time-range bar on every other page has an **app** filter, and the **Requests** list has an app column. The filter is also in the URL (`?app=<id>`), and the usage endpoints take it too: `GET /api/requests?app=3`, `/api/usage/summary?app=3`, `/api/usage/sessions?app=3`.
+
+### Sessions: `x-session-id`
+
+Send `x-session-id` to group requests into a session. They then appear as one row in **Sessions**, with their totals and requests listed together.
+
+```bash
+curl http://127.0.0.1:28799/v1/chat/completions \
+  -H "Authorization: Bearer phk_…" \
+  -H "x-session-id: checkout-run-42" \
+  -H "content-type: application/json" \
+  -d '{"model": "smart", "messages": [{"role": "user", "content": "hi"}]}'
+```
+
+- Works on `/v1/chat/completions` and `/v1/messages`. The value is any string; longer than 200 characters is cut.
+- If the header is missing, `x-claude-code-session-id` (which Claude Code sends) is used instead. If both are there, `x-session-id` wins.
+- Requests with neither are grouped under **No session**.
+- Session ids are not scoped to an app: two apps that send the same id share one session row. Filter by app to tell them apart, or put the app's name in the id.
+- On `/v1/messages` the id also helps the router judge how large the next prompt will be, so use one id per conversation, not one per request.
+- It is recorded for your own accounting only. It is not sent to a provider, unless **Forward client headers** is on for an Anthropic provider, which passes on `x-claude-code-session-id` as before.
+
+### Model names
+
+`model` is a router name (a fallback chain), or `provider:model` to ask for one model directly (for example `nvidia:z-ai/glm-5.3-flash`). Models marked **List in the gateway's models** also appear in `GET /v1/models`. Only `/v1/messages` takes `claude-*` names, which go to your Claude subscription.
+
+---
+
 ## API
 
 ### `GET /v1/models`
@@ -390,5 +464,5 @@ Physar is intended for local use. It listens on `127.0.0.1` by default and is no
 
 - Keep `providers.yaml` and `.env` out of version control. Both are in `.gitignore`.
 - API keys are never logged. Log entries that reference a key use only its last 4 characters.
-- Every request needs the gateway key, in `x-gateway-key`. The OpenAI routes also accept it as a bearer token, so OpenAI clients can use it as their API key.
+- The gateway key opens the dashboard; app keys call `/v1`, and each is metered. See [Beyond the OpenAI and Anthropic APIs](#beyond-the-openai-and-anthropic-apis).
 
