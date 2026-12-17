@@ -15,6 +15,8 @@ export interface Period {
   range: RangeKey
   from?: string
   to?: string
+  /** Only this app's requests: its id. */
+  app?: string
 }
 
 export const isDay = (value: unknown): value is string =>
@@ -62,6 +64,7 @@ export function rangeQuery(period: Period, now: number) {
   const params = new URLSearchParams({ bucket, offsetMinutes: String(-new Date(now).getTimezoneOffset()) })
   if (from !== undefined) params.set('from', String(from))
   if (to !== undefined) params.set('to', String(to))
+  if (period.app) params.set('app', period.app)
   return params.toString()
 }
 

@@ -23,6 +23,15 @@ function gatewayKey() {
   }
 }
 
+/** The key of the lrclaude app, which the router meters. Older routers take the gateway key. */
+function appKey(fallback) {
+  try {
+    return fs.readFileSync(path.join(dataDir, 'lrclaude.key'), 'utf8').trim() || fallback
+  } catch {
+    return fallback
+  }
+}
+
 async function picker(key) {
   let response
   try {
@@ -67,7 +76,7 @@ async function main() {
   const env = { ...process.env, ANTHROPIC_BASE_URL: url }
   // Any of these would replace the subscription login or the model choice.
   for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL']) delete env[name]
-  env.ANTHROPIC_CUSTOM_HEADERS = [process.env.ANTHROPIC_CUSTOM_HEADERS, `x-gateway-key: ${key}`]
+  env.ANTHROPIC_CUSTOM_HEADERS = [process.env.ANTHROPIC_CUSTOM_HEADERS, `x-gateway-key: ${appKey(key)}`]
     .filter(Boolean)
     .join('\n')
 

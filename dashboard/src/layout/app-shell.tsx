@@ -8,6 +8,7 @@ import {
   MoonIcon,
   HardDrivesIcon,
   GearIcon,
+  KeyIcon,
   SunIcon,
 } from '@phosphor-icons/react'
 import { Toaster } from 'sonner'
@@ -21,6 +22,7 @@ const NAV = [
   { to: '/insights/providers', label: 'Providers', icon: HardDrivesIcon, sub: true },
   { to: '/sessions', label: 'Sessions', icon: ChatCircleIcon },
   { to: '/requests', label: 'Requests', icon: ArrowsLeftRightIcon },
+  { to: '/apps', label: 'Apps', icon: KeyIcon },
   { to: '/configuration', label: 'Configuration', icon: GearIcon },
 ] as const
 
@@ -42,7 +44,7 @@ export function AppShell() {
               key={item.to}
               to={item.to}
               // The time range goes along; a page's filters stay behind.
-              search={({ range, from, to }) => ({ range, from, to })}
+              search={({ range, from, to, app }) => ({ range, from, to, app })}
               activeOptions={{ exact: item.to === '/', includeSearch: false }}
               aria-label={item.label}
               className={`group flex items-center gap-1.5 rounded-lg p-1 text-sm font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[status=active]:font-semibold data-[status=active]:text-foreground ${

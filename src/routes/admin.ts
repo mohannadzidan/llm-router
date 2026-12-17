@@ -11,10 +11,11 @@ import * as queries from '../usage/queries'
 import { performance } from '../usage/performance'
 import { subscriptionOf, SUBSCRIPTIONS } from '../subscriptions'
 import { priceHistory } from '../usage/cost'
+import type { AppStore } from '../apps'
 import logger from '../logger'
 
 const time = z.coerce.number().int().nonnegative().optional()
-const range = z.object({ from: time, to: time })
+const range = z.object({ from: time, to: time, app: z.coerce.number().int().optional() })
 const summaryQuery = range.extend({
   bucket: z.enum(['hour', 'day']).default('day'),
   offsetMinutes: z.coerce.number().int().min(-840).max(840).default(0),
@@ -48,6 +49,7 @@ export function registerAdminRoutes(
   store: ConfigStore,
   registry: ModelRegistry,
   catalog: ModelCatalog,
+  apps?: AppStore,
 ) {
   const query =
     <T>(schema: z.ZodType<T>, handler: (value: T, params: any) => object) =>
@@ -106,6 +108,54 @@ export function registerAdminRoutes(
   })
 
   app.get('/api/config', async () => current())
+
+  if (apps) {
+    const appBody = z.strictObject({
+      name: z.string().trim().min(1).max(60),
+      quotaUsd: z.number().positive().finite(),
+      resetDay: z.number().int().min(1).max(28).default(1),
+    })
+    const idOf = (params: unknown, name = 'id') => Number((params as Record<string, string>)[name])
+    const missing = (reply: FastifyReply) => reply.code(404).send({ error: { message: 'No such app', errors: [] } })
+    const taken = (err: unknown) => err instanceof Error && /UNIQUE/.test(err.message)
+
+    app.get('/api/apps', async () => ({ apps: apps.list() }))
+    app.post('/api/apps', async (request, reply) => {
+      const parsed = appBody.safeParse(request.body)
+      if (!parsed.success) return invalid(reply, issues(parsed.error))
+      try {
+        return reply.code(201).send(apps.create(parsed.data))
+      } catch (err) {
+        if (taken(err)) return invalid(reply, ['name: already used by another app'])
+        throw err
+      }
+    })
+    app.patch('/api/apps/:id', async (request, reply) => {
+      const parsed = appBody.partial().safeParse(request.body)
+      if (!parsed.success) return invalid(reply, issues(parsed.error))
+      try {
+        return apps.update(idOf(request.params), parsed.data) ?? missing(reply)
+      } catch (err) {
+        if (taken(err)) return invalid(reply, ['name: already used by another app'])
+        throw err
+      }
+    })
+    app.delete('/api/apps/:id', async (request, reply) =>
+      apps.remove(idOf(request.params)) ? reply.code(204).send() : missing(reply),
+    )
+    app.post('/api/apps/:id/keys', async (request, reply) => {
+      const parsed = z.strictObject({ label: z.string().trim().min(1).max(60) }).safeParse(request.body)
+      if (!parsed.success) return invalid(reply, issues(parsed.error))
+      const id = idOf(request.params)
+      if (!apps.get(id)) return missing(reply)
+      return reply.code(201).send(apps.createKey(id, parsed.data.label))
+    })
+    app.delete('/api/apps/:id/keys/:keyId', async (request, reply) =>
+      apps.revokeKey(idOf(request.params), idOf(request.params, 'keyId'))
+        ? reply.code(204).send()
+        : reply.code(404).send({ error: { message: 'No such key', errors: [] } }),
+    )
+  }
 
   // What `lrclaude` adds to Claude Code's /model menu. Claude models are already there.
   app.get('/api/picker', async () => {

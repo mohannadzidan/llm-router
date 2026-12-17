@@ -11,7 +11,7 @@ import { usePeriod } from '@/layout/range-picker'
 import { formatCost, formatDateTime, formatDuration, formatExact } from '@/lib/format'
 import { outputSpeed } from '@/lib/policies'
 import { rangeQuery } from '@/lib/range'
-import type { RequestPage } from '@/lib/types'
+import type { GatewayApp, RequestPage } from '@/lib/types'
 import { useApi } from '@/lib/use-api'
 import { usePage } from '@/lib/use-page'
 import { REFRESH_MS } from '@/pages/use-performance'
@@ -45,6 +45,8 @@ export function RequestList({ sessionId, now, refresh }: { sessionId?: string; n
     if (refresh > 0) reload()
   }, [refresh, reload])
 
+  const apps = useApi<{ apps: GatewayApp[] }>('/api/apps').data?.apps ?? []
+  const appName = (id: number | null) => (id === null ? '—' : (apps.find((a) => a.id === id)?.name ?? `#${id}`))
   const codes = data?.statuses ?? []
   const options = [
     { value: 'all', label: 'All statuses' },
@@ -99,6 +101,7 @@ export function RequestList({ sessionId, now, refresh }: { sessionId?: string; n
               <TableHeader>
                 <TableRow>
                   <TableHead>Time</TableHead>
+                  <TableHead>App</TableHead>
                   <TableHead>Asked for</TableHead>
                   <TableHead>Answered by</TableHead>
                   <TableHead>Status</TableHead>
@@ -126,6 +129,7 @@ export function RequestList({ sessionId, now, refresh }: { sessionId?: string; n
                         {formatDateTime(r.createdAt)}
                       </button>
                     </TableCell>
+                    <TableCell className="text-muted-foreground">{appName(r.appId)}</TableCell>
                     <TableCell>
                       <ModelRef reference={r.requestedModel} />
                     </TableCell>

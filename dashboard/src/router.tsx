@@ -5,6 +5,7 @@ import { ConfigPage } from '@/config/config-page'
 import { Insights } from '@/pages/insights'
 import { ModelInsights } from '@/pages/insights-models'
 import { ProviderInsights } from '@/pages/insights-providers'
+import { AppsPage } from '@/pages/apps'
 import { Requests } from '@/pages/requests'
 import { SessionDetailPage } from '@/pages/session-detail'
 import { Sessions } from '@/pages/sessions'
@@ -18,6 +19,7 @@ const rootRoute = createRootRoute({
     ...(search.range === undefined ? {} : parsePeriod(search)),
     ...(typeof search.provider === 'string' && { provider: search.provider }),
     ...(typeof search.model === 'string' && { model: search.model }),
+    ...(search.app !== undefined && /^\d+$/.test(String(search.app)) && { app: String(search.app) }),
   }),
 })
 
@@ -31,6 +33,7 @@ const routeTree = rootRoute.addChildren([
   page('/sessions', Sessions),
   page('/sessions/$sessionId', SessionDetailPage),
   page('/requests', Requests),
+  page('/apps', AppsPage),
   page('/configuration', ConfigPage),
 ])
 

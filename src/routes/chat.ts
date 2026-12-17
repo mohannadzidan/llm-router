@@ -5,7 +5,7 @@ import type { Timeouts } from '../router/deadline'
 import { route } from '../router/model-router'
 import { disconnectSignal } from './disconnect'
 import logger from '../logger'
-import { sessionIdOf, type UsageRecorder } from '../usage/recorder'
+import { recordingFor, sessionIdOf, type UsageRecorder } from '../usage/recorder'
 
 export function registerChatRoute(
   app: FastifyInstance,
@@ -30,7 +30,7 @@ export function registerChatRoute(
     const outcome = await route(registry, body.model, body, {
       signal: disconnectSignal(reply),
       timeouts,
-      usage,
+      usage: recordingFor(usage, request.caller),
       sessionId: sessionIdOf(request.headers),
     })
 

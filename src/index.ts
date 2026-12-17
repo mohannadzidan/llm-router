@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import fs from 'fs'
 import path from 'path'
 import { openDatabase } from './db'
 import { loadSecretKey, secretBox } from './db/secrets'
@@ -9,6 +10,7 @@ import { buildApp } from './app'
 import { CATALOG_URL, ModelCatalog } from './config/catalog'
 import { priceHistory } from './usage/cost'
 import { resolveGatewayKey } from './gateway-key'
+import { AppStore } from './apps'
 import logger from './logger'
 
 function positiveNumber(value: string | undefined): number | undefined {
@@ -36,10 +38,16 @@ async function main() {
   const firstOutputMs = positiveNumber(process.env.FIRST_OUTPUT_TIMEOUT_MS)
   const requestMs = positiveNumber(process.env.REQUEST_TIMEOUT_MS)
   const registry = new ModelRegistry(config)
+  const apps = new AppStore(db)
+  const launcherKey = path.join(dataDir, 'lrclaude.key')
+  const stored = fs.existsSync(launcherKey) ? fs.readFileSync(launcherKey, 'utf8').trim() : undefined
+  const made = apps.ensureLauncherKey(stored)
+  if (made) fs.writeFileSync(launcherKey, `${made}\n`, { mode: 0o600 })
   const catalog = new ModelCatalog(CATALOG_URL, path.join(dataDir, 'models-catalog.json'))
   const app = buildApp(registry, {
     catalog,
     gatewayKey,
+    apps,
     usage: databaseRecorder(db),
     admin: { db, store },
     dashboardDir: path.join(__dirname, '../dashboard/dist'),

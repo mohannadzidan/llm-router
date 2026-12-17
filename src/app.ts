@@ -3,6 +3,7 @@ import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify'
 import type { ModelRegistry } from './registry/model-registry'
+import type { AppStore } from './apps'
 import { requireGatewayKey } from './auth'
 import { DEFAULT_TIMEOUTS, type Timeouts } from './router/deadline'
 import { registerModelsRoute } from './routes/models'
@@ -18,6 +19,8 @@ import logger from './logger'
 
 export interface AppOptions {
   gatewayKey: string
+  /** When given, `/v1` needs an app's key and the gateway key is for the dashboard only. */
+  apps?: AppStore
   timeouts?: Partial<Timeouts>
   /** For tests only. Deliberately not configurable: the Claude login is sent here. */
   anthropicUrl?: string
@@ -48,7 +51,7 @@ export function buildApp(registry: ModelRegistry, options: AppOptions): FastifyI
     }
   })
 
-  requireGatewayKey(app, options.gatewayKey)
+  requireGatewayKey(app, options.gatewayKey, options.apps)
   registerModelsRoute(app, registry, startupTime)
   const usage = options.usage ?? NO_RECORDER
   registerChatRoute(app, registry, timeouts, usage)
@@ -56,7 +59,7 @@ export function buildApp(registry: ModelRegistry, options: AppOptions): FastifyI
   if (options.admin) {
     const catalog = options.catalog ?? new ModelCatalog()
     registry.catalog = catalog
-    registerAdminRoutes(app, options.admin.db, options.admin.store, registry, catalog)
+    registerAdminRoutes(app, options.admin.db, options.admin.store, registry, catalog, options.apps)
   }
   if (options.dashboardDir && fs.existsSync(options.dashboardDir)) {
     app.register(fastifyStatic, { root: options.dashboardDir })
