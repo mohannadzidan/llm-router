@@ -1,12 +1,9 @@
 #!/usr/bin/env node
-// Starts Claude Code through the router, on your Claude subscription, with the router's models in /model.
+// Starts Claude Code through a Physar gateway, with the gateway's models in /model.
 'use strict'
 
-const fs = require('fs')
-const path = require('path')
 const { spawn } = require('child_process')
 
-const dataDir = path.resolve(process.env.LR_DATA_DIR || path.join(__dirname, '..', 'data'))
 const url = (process.env.LR_URL || 'http://127.0.0.1:28799').replace(/\/+$/, '')
 const args = process.argv.slice(2)
 
@@ -15,36 +12,32 @@ function fail(message) {
   process.exit(1)
 }
 
-function gatewayKey() {
-  try {
-    return fs.readFileSync(path.join(dataDir, 'gateway.key'), 'utf8').trim()
-  } catch {
-    return fail(`no gateway key in ${dataDir}. Start the router once with "pnpm dev" or "docker compose up -d".`)
-  }
+function apiKey() {
+  const key = (process.env.LR_API_KEY || '').trim()
+  if (!key) fail('set LR_API_KEY to an app key, made in the gateway dashboard under Apps.')
+  return key
 }
 
-/** The key of the lrclaude app, which the router meters. Older routers take the gateway key. */
-function appKey(fallback) {
-  try {
-    return fs.readFileSync(path.join(dataDir, 'lrclaude.key'), 'utf8').trim() || fallback
-  } catch {
-    return fallback
-  }
-}
-
-async function picker(key) {
+/** The models the gateway offers, and what each can hold. Claude's own are in Claude Code's menu already. */
+async function models(key) {
   let response
   try {
-    response = await fetch(`${url}/api/picker`, {
+    response = await fetch(`${url}/v1/models/metadata`, {
       headers: { 'x-gateway-key': key },
       signal: AbortSignal.timeout(3000),
     })
   } catch {
-    return fail(`the router is not answering at ${url}. Start it, or set LR_URL.`)
+    return fail(`the gateway is not answering at ${url}. Start it, or set LR_URL.`)
   }
-  if (response.status === 401) return fail(`the router at ${url} rejected the key in ${dataDir}.`)
-  if (!response.ok) return fail(`the router at ${url} answered ${response.status}.`)
-  return response.json()
+  if (response.status === 401) return fail(`the gateway at ${url} rejected LR_API_KEY.`)
+  if (response.status === 429) return fail(`the app behind LR_API_KEY has used its quota.`)
+  if (!response.ok) return fail(`the gateway at ${url} answered ${response.status}.`)
+  const { data } = await response.json()
+  const own = data.filter((m) => !m.id.startsWith('claude-'))
+  const options = own.map((m) => ({ model: m.id, label: m.display_name, description: m.description }))
+  // Claude Code takes one window for all of these, so the smallest is the safe one.
+  const windows = own.flatMap((m) => (m.context_window ? [m.context_window] : []))
+  return { options, contextWindow: windows.length > 0 ? Math.min(...windows) : null }
 }
 
 /**
@@ -68,15 +61,12 @@ function workers(options) {
 }
 
 async function main() {
-  const key = gatewayKey()
-  // For signing in to the dashboard.
-  if (args[0] === '--gateway-key') return console.log(key)
-
-  const { options, contextWindow } = await picker(key)
+  const key = apiKey()
+  const { options, contextWindow } = await models(key)
   const env = { ...process.env, ANTHROPIC_BASE_URL: url }
   // Any of these would replace the subscription login or the model choice.
   for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL']) delete env[name]
-  env.ANTHROPIC_CUSTOM_HEADERS = [process.env.ANTHROPIC_CUSTOM_HEADERS, `x-gateway-key: ${appKey(key)}`]
+  env.ANTHROPIC_CUSTOM_HEADERS = [process.env.ANTHROPIC_CUSTOM_HEADERS, `x-gateway-key: ${key}`]
     .filter(Boolean)
     .join('\n')
 

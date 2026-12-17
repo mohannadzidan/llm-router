@@ -1,0 +1,12 @@
+{
+  "name": "lrclaude",
+  "version": "1.0.0",
+  "description": "Starts Claude Code through a Physar gateway, with the gateway's models in /model.",
+  "license": "ISC",
+  "bin": {
+    "lrclaude": "index.js"
+  },
+  "files": [
+    "index.js"
+  ]
+}

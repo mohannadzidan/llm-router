@@ -4,10 +4,6 @@ import type { Db } from './db'
 import { apiKeys, apps, usage } from './db/schema'
 
 export const KEY_PREFIX = 'phk_'
-/** The app `lrclaude` calls the router as. */
-export const LRCLAUDE_APP = 'lrclaude'
-/** Enough that the launcher never stops a person working; edit it in the dashboard. */
-export const LRCLAUDE_QUOTA_USD = 1000
 
 const hashOf = (key: string) => createHash('sha256').update(key).digest('hex')
 
@@ -131,14 +127,5 @@ export class AppStore {
         .where(and(eq(apiKeys.id, keyId), eq(apiKeys.appId, appId), isNull(apiKeys.revokedAt)))
         .run().changes > 0
     )
-  }
-
-  /** The key `lrclaude` uses, made once. Returns undefined if `existing` still works. */
-  ensureLauncherKey(existing: string | undefined): string | undefined {
-    if (existing && this.find(existing)) return undefined
-    const app =
-      this.db.select().from(apps).where(eq(apps.name, LRCLAUDE_APP)).get() ??
-      this.create({ name: LRCLAUDE_APP, quotaUsd: LRCLAUDE_QUOTA_USD, resetDay: 1 })
-    return this.createKey(app.id, 'lrclaude').key
   }
 }

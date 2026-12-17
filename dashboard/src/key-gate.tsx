@@ -31,7 +31,7 @@ export function KeyGate({ children }: { children: ReactNode }) {
           <img src="/logo.png" alt="" className="mb-2 size-16" />
           <CardTitle>Physar</CardTitle>
           <CardDescription>
-            Run <code className="font-mono">lrclaude --gateway-key</code> to see it.
+            It is in <code className="font-mono">gateway.key</code> in the router's data folder.
           </CardDescription>
         </CardHeader>
         <CardContent>

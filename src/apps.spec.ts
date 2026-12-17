@@ -165,14 +165,4 @@ describe('apps and keys', () => {
     expect((await admin('POST', '/api/apps', { name: 'x', quotaUsd: 1 })).statusCode).toBe(201)
     expect((await admin('POST', '/api/apps', { name: 'x', quotaUsd: 1 })).statusCode).toBe(400)
   })
-
-  it('makes the launcher key once and replaces one that no longer works', async () => {
-    const db = openDatabase(':memory:')
-    const apps = new AppStore(db)
-    const first = apps.ensureLauncherKey(undefined)!
-    expect(apps.ensureLauncherKey(first)).toBeUndefined()
-    const second = apps.ensureLauncherKey('gone')!
-    expect(second).not.toBe(first)
-    expect(apps.list()).toHaveLength(1)
-  })
 })

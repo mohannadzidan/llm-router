@@ -5,9 +5,6 @@
   "keywords": [],
   "license": "ISC",
   "author": "",
-  "bin": {
-    "lrclaude": "bin/lrclaude.js"
-  },
   "main": "index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json && pnpm --filter dashboard build",
