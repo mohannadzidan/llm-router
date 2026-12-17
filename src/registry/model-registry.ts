@@ -27,6 +27,14 @@ export interface Model {
   contextWindow?: number
 }
 
+export interface ModelMetadata {
+  id: string
+  display_name: string
+  description: string
+  /** Tokens it can hold, if set; for a chain, its smallest model's. */
+  context_window: number | null
+}
+
 /** What must not be recorded from an exchange with this target. */
 export const hiddenFor = ({ apiKey, headers = {} }: Model) => ({
   secrets: [apiKey, ...Object.values(headers)],
@@ -213,6 +221,26 @@ export class ModelRegistry {
   /** What clients are offered: every chain, and the single models marked as listed. */
   getListedModels(): string[] {
     return [...new Set([...this.getRouterNames(), ...this.listed])]
+  }
+
+  /** What clients may show about each model they are offered: a name, a note, and how much it can hold. */
+  getModelMetadata(): ModelMetadata[] {
+    const known = (models: Model[]) => models.flatMap((m) => (m.contextWindow ? [m.contextWindow] : []))
+    return this.getListedModels().map((id) => {
+      const models = this.getModelsForRouter(id)
+      const chain = this.routerMap.has(id)
+      // A chain can only hold what its smallest model can.
+      const windows = known(models)
+      const first = models[0]
+      return {
+        id,
+        display_name: chain || !first ? id : `${first.model} · ${first.name}`,
+        description: chain
+          ? `chain: ${[...new Set(models.map((m) => `${m.name}:${m.model}`))].join(' → ')}`
+          : (first?.name ?? ''),
+        context_window: windows.length > 0 ? Math.min(...windows) : null,
+      }
+    })
   }
 
   /** A router's chain, or the keys of one model asked for as `provider:model`. */

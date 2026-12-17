@@ -14,4 +14,7 @@ export function registerModelsRoute(app: FastifyInstance, registry: ModelRegistr
       })),
     })
   })
+
+  // Not part of the OpenAI or Anthropic APIs: what a client may want to show about the same models.
+  app.get('/v1/models/metadata', async (_request, reply) => reply.send({ data: registry.getModelMetadata() }))
 }

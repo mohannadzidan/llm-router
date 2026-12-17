@@ -1,5 +1,4 @@
 import 'dotenv/config'
-import fs from 'fs'
 import path from 'path'
 import { openDatabase } from './db'
 import { loadSecretKey, secretBox } from './db/secrets'
@@ -39,10 +38,6 @@ async function main() {
   const requestMs = positiveNumber(process.env.REQUEST_TIMEOUT_MS)
   const registry = new ModelRegistry(config)
   const apps = new AppStore(db)
-  const launcherKey = path.join(dataDir, 'lrclaude.key')
-  const stored = fs.existsSync(launcherKey) ? fs.readFileSync(launcherKey, 'utf8').trim() : undefined
-  const made = apps.ensureLauncherKey(stored)
-  if (made) fs.writeFileSync(launcherKey, `${made}\n`, { mode: 0o600 })
   const catalog = new ModelCatalog(CATALOG_URL, path.join(dataDir, 'models-catalog.json'))
   const app = buildApp(registry, {
     catalog,

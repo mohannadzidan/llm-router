@@ -81,3 +81,42 @@ describe('POST /v1/chat/completions', () => {
     registry.health.success(model)
   })
 })
+
+describe('GET /v1/models/metadata', () => {
+  it('describes the same models, with what each can hold', async () => {
+    const { app: described } = makeApp(
+      [
+        {
+          provider: 'openai',
+          name: 'nv',
+          api_key: 'k',
+          models: ['big', 'small', 'shown'],
+          model_settings: {
+            big: { context_window: 200_000 },
+            small: { context_window: 100_000 },
+            shown: { listed: true, context_window: 50_000 },
+          },
+        },
+      ],
+      [{ name: 'chain', models: ['nv:big', 'nv:small'] }],
+    )
+    const listed = JSON.parse(
+      (await described.inject({ method: 'GET', url: '/v1/models', headers: { 'x-gateway-key': GATEWAY } })).payload,
+    )
+    const res = await described.inject({
+      method: 'GET',
+      url: '/v1/models/metadata',
+      headers: { 'x-gateway-key': GATEWAY },
+    })
+    const { data } = JSON.parse(res.payload)
+    expect(data.map((m: { id: string }) => m.id)).toEqual(listed.data.map((m: { id: string }) => m.id))
+    expect(data).toEqual([
+      { id: 'chain', display_name: 'chain', description: 'chain: nv:big → nv:small', context_window: 100_000 },
+      { id: 'nv:shown', display_name: 'shown · nv', description: 'nv', context_window: 50_000 },
+    ])
+  })
+
+  it('needs a key', async () => {
+    expect((await app.inject({ method: 'GET', url: '/v1/models/metadata' })).statusCode).toBe(401)
+  })
+})

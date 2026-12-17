@@ -6,7 +6,7 @@ export const KEY_FILE = 'gateway.key'
 
 /**
  * The password clients send. `configured` wins; otherwise one is generated on first start.
- * Either way it is written to the data folder, where `lrclaude` reads it.
+ * Either way it is written to the data folder, so that it can be read from there.
  */
 export function resolveGatewayKey(
   dataDir: string,

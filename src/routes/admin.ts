@@ -157,28 +157,6 @@ export function registerAdminRoutes(
     )
   }
 
-  // What `lrclaude` adds to Claude Code's /model menu. Claude models are already there.
-  app.get('/api/picker', async () => {
-    const { providers, routers } = store.read()
-    const models = providers.flatMap((p) =>
-      p.models.map((m) => ({ ...m, provider: p.name ?? p.type, ref: `${p.name ?? p.type}:${m.name}` })),
-    )
-    const own = routers.filter((r) => !r.name.startsWith('claude-'))
-    const chains = own.map((r) => ({ model: r.name, label: r.name, description: `chain: ${r.targets.join(' → ')}` }))
-    // Single models only when asked for: a long menu is hard to pick from.
-    const shown = models.filter((m) => m.listed)
-    const alone = shown.map((m) => ({ model: m.ref, label: `${m.name} · ${m.provider}`, description: m.provider }))
-    // Several keys of one provider list the same model.
-    const options = new Map([...chains, ...alone].map((option) => [option.model, option]))
-    // Claude Code takes one window for all of these, so the smallest is the safe one.
-    // Only what the menu can reach counts.
-    const chained = new Set(own.flatMap((r) => r.targets))
-    const windows = models.flatMap((m) =>
-      m.contextWindow && (m.listed || chained.has(m.ref)) ? [m.contextWindow] : [],
-    )
-    return { options: [...options.values()], contextWindow: windows.length > 0 ? Math.min(...windows) : null }
-  })
-
   app.post('/api/providers/models', async (request, reply) => {
     const parsed = discoverySchema.safeParse(request.body)
     if (!parsed.success) return invalid(reply, issues(parsed.error))

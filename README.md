@@ -11,7 +11,7 @@ Physar is named after *Physarum polycephalum*, a slime mold with no brain that i
 The router serves two APIs:
 
 - **OpenAI** (`POST /v1/chat/completions`, `GET /v1/models`), for any OpenAI-compatible client.
-- **Anthropic** (`POST /v1/messages`), for Claude Code, including on your Claude subscription.
+- **Anthropic** (`POST /v1/messages`), including, optionally, for Claude Code on your Claude subscription ([how](docs/claude-code.md)).
 
 Configuration is edited in the [dashboard](#dashboard). To start from files instead, write these two before the first run:
 
@@ -67,36 +67,29 @@ pnpm dev
 ```sh
 pnpm install
 docker compose up -d --build        # or: pnpm dev
-ln -s "$PWD/bin/lrclaude.js" ~/.local/bin/lrclaude   # once
-lrclaude
 ```
 
-`lrclaude` is Claude Code on your subscription, routed through the router. It reads the gateway key, adds the router's models to `/model` and passes your arguments on (`lrclaude --resume`). There is nothing to export, and models you add in the dashboard appear the next time you start it.
+Open `http://127.0.0.1:28799` and sign in with the gateway key, which the router generates on first start in `data/gateway.key`. Under **Apps**, make an app and a key, then call the gateway as you would any OpenAI or Anthropic endpoint:
 
-The router generates the gateway key on first start, in `data/gateway.key`. `lrclaude --gateway-key` prints it for signing in to the dashboard. Set `LR_URL` if the router isn't at `http://127.0.0.1:28799`, or `LR_DATA_DIR` if its data folder isn't `./data`.
-
-Adding models to `/model` needs Claude Code 2.1.242 or later.
-
-`/model` lists your fallback chains under their own names. To list a single model too, edit it in the dashboard and tick **List in the gateway's models**; it appears as `model · provider`. Models are unlisted by default, but can still be asked for as `provider:model` (`lrclaude --model nvidia:z-ai/glm-5.3-flash`).
-
-**Subagents.** Claude Code's Agent tool only accepts `sonnet`, `opus`, `haiku` and `fable` as a model. So `lrclaude` also defines a subagent type for each router model in `/model`, named after it: a chain called `inkling` gives `inkling-worker`. Ask for work "on the inkling-worker agent" rather than "with model inkling". Pass your own `--agents` to turn this off. To put *every* subagent on one model instead:
-
-```bash
-CLAUDE_CODE_SUBAGENT_MODEL=inkling CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 lrclaude
+```sh
+curl http://127.0.0.1:28799/v1/chat/completions \
+  -H "Authorization: Bearer phk_…" \
+  -H "content-type: application/json" \
+  -d '{"model": "smart", "messages": [{"role": "user", "content": "hi"}]}'
 ```
 
-Claude Code assumes a 1M context window for a model it doesn't know. Set **Context window** on your models in the dashboard, and `lrclaude` passes the smallest one on as `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
+To use Claude Code, see [Using Physar with Claude Code](docs/claude-code.md) and the [`lrclaude`](packages/lrclaude/README.md) launcher.
 
 ---
 
 ## Dashboard
 
-Open `http://127.0.0.1:28799` and sign in with the key from `lrclaude --gateway-key`.
+Open `http://127.0.0.1:28799` and sign in with the gateway key from `data/gateway.key`.
 
 - **Insights:** requests, error rate, time to first token, speed and cost; how requests ended over time (succeeded, rate limited, timed out, other errors, cancelled); and, for each name clients asked for, which models were tried and which answered.
   - **Models:** error rate, reasons for failure, speed and tokens of each model, for one provider or all.
   - **Providers:** the same across each provider's models.
-- **Sessions:** tokens and cost per Claude Code session, and each session's requests.
+- **Sessions:** tokens and cost per session, and each session's requests.
 - **Requests:** every call to a provider, filtered by provider, model and status.
 - **Configuration:** providers, keys, models and fallback chains. Changes apply without a restart.
 
@@ -173,71 +166,6 @@ docker compose -f docker-compose.yml -f docker-compose.import.yml up --build
 ```
 
 A model server on your own machine is `host.docker.internal` from inside the container, not `localhost`. On Linux that server must also listen on more than `127.0.0.1`.
-
----
-
-## Claude Code
-
-The router also serves Anthropic's `POST /v1/messages`, so Claude Code can use it with your Claude subscription. No Anthropic API key and no config files are needed: any `claude-*` model without a router of its own is forwarded unchanged to `api.anthropic.com` with the login Claude Code sends.
-
-```sh
-# the router
-pnpm dev
-
-# Claude Code, with a key made under Apps in the dashboard
-ANTHROPIC_BASE_URL=http://127.0.0.1:28799 \
-ANTHROPIC_CUSTOM_HEADERS="x-gateway-key: phk_…" \
-claude
-```
-
-Do not set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`: either replaces your subscription login, which is why the app key goes in a header here. (`lrclaude` does all of this for you.)
-
-To fall back to the same model on another platform, define a router named after the model:
-
-```yaml
-# providers.yaml
-- provider: anthropic-compatible
-  name: openrouter
-  api_key: ${OPENROUTER_API_KEY}
-  base_url: https://openrouter.ai/api
-  models: [claude-sonnet-5-5]
-  model_map:
-    claude-sonnet-5-5: anthropic/claude-sonnet-5.5   # check the platform's own model ID
-
-# routers.yaml
-- name: claude-sonnet-5-5
-  models:
-    - claude-subscription:claude-sonnet-5-5
-    - openrouter:claude-sonnet-5-5
-```
-
-Fallback requests are billed to that platform. Your Claude login is only ever sent to `api.anthropic.com`.
-
-### Other models in Claude Code
-
-`openai`, `groq`, `together` and `google` targets are translated to and from Anthropic's format. For an OpenAI-compatible endpoint such as NVIDIA's:
-
-```yaml
-# providers.yaml
-- provider: openai
-  name: nvidia
-  api_key: ${NVIDIA_API_KEY}
-  base_url: https://integrate.api.nvidia.com/v1
-  models: [<model id from the provider>]
-  max_output_tokens: 8192   # optional, for models that reject Claude Code's large max_tokens
-
-# routers.yaml
-- name: nvidia
-  models: ["nvidia:<model id from the provider>"]
-```
-
-Select it with `/model nvidia`, or start Claude Code with `ANTHROPIC_CUSTOM_MODEL_OPTION=nvidia` to list it in the menu.
-
-Listing such a target after `claude-subscription` in a router makes it a fallback for Claude. Nothing falls back to another model unless a router lists it.
-
-A model's thinking is passed on as it streams: as `thinking` blocks on `/v1/messages` (unless the request has `thinking: {"type": "disabled"}`) and as `reasoning_content` on `/v1/chat/completions`. The router removes these blocks again if the conversation later goes to Claude.
-
-Translation drops what other models cannot use: thinking blocks in the history, prompt-cache markers and server tools such as web search. Token counting is not available for these targets. Claude Code's docs do not support non-Claude models, so expect differences in tool use.
 
 ---
 
@@ -340,7 +268,7 @@ The two endpoints follow their specs. What follows is what Physar adds on top: h
 
 | Key | Where it comes from | What it opens |
 |---|---|---|
-| **Gateway key** | `data/gateway.key` (`lrclaude --gateway-key` prints it) | The dashboard and its `/api`. **Not** `/v1`: it gets `401`. |
+| **Gateway key** | `data/gateway.key` | The dashboard and its `/api`. **Not** `/v1`: it gets `401`. |
 | **App key** (`phk_…`) | Dashboard, **Apps** > an app > **New key** | `/v1/chat/completions`, `/v1/messages` and `/v1/models`. Not `/api`. Sent as `Authorization: Bearer`. |
 
 An app key is shown once, when it is made; only a hash is kept. Revoke a key in the dashboard and it stops working at once. Make one key per deployment or machine, so that you can revoke them one at a time and see what each spent.
@@ -357,7 +285,7 @@ curl http://127.0.0.1:28799/v1/chat/completions \
 - **OpenAI SDK:** `api_key="phk_…"`, `base_url="http://127.0.0.1:28799/v1"`.
 - **Anthropic SDK:** `api_key="phk_…"` (sent as `x-api-key`), `base_url="http://127.0.0.1:28799"`. `Authorization: Bearer` works too.
 - **`x-gateway-key: phk_…`** is accepted as well. It is the way to send the key when `Authorization` is taken, see below.
-- Keys are recognised by their `phk_` prefix, so `Authorization` can still carry something else: on `/v1/messages` it carries your **Claude login** for the Claude subscription, which is passed to Anthropic. A bearer token that does not start with `phk_` is treated as that login, so use `x-gateway-key` (or `x-api-key`) for the app key in that case. This is what Claude Code does: `ANTHROPIC_CUSTOM_HEADERS="x-gateway-key: phk_…"` (`lrclaude` sets it for you).
+- Keys are recognised by their `phk_` prefix, so `Authorization` can still carry something else: on `/v1/messages` it carries your **Claude login** for the Claude subscription, which is passed to Anthropic. A bearer token that does not start with `phk_` is treated as that login, so use `x-gateway-key` (or `x-api-key`) for the app key in that case. This is what Claude Code needs, see [Using Physar with Claude Code](docs/claude-code.md).
 - An app key is never forwarded to a provider, wherever it was sent.
 
 | Condition | Status | Error `type` |
@@ -377,7 +305,6 @@ An app has a name, a quota in US dollars and a reset day (1 to 28, UTC).
 - Editing the quota takes effect on the next request, so raising it unblocks an app straight away.
 - Deleting an app revokes its keys. Its past requests stay on record, shown by number if the app is gone.
 - `/v1/messages/count_tokens` and `/v1/models` do not count against the quota.
-- On first start the router makes an app called `lrclaude` ($1000 quota, edit it as you like) with a key in `data/lrclaude.key`, which `lrclaude` uses. If that key is deleted or revoked, a new one is made on the next start.
 
 The dashboard's **Apps** page shows spend against quota, per app and per key. The time-range bar on every other page has an **app** filter, and the **Requests** list has an app column. The filter is also in the URL (`?app=<id>`), and the usage endpoints take it too: `GET /api/requests?app=3`, `/api/usage/summary?app=3`, `/api/usage/sessions?app=3`.
 
@@ -399,6 +326,21 @@ curl http://127.0.0.1:28799/v1/chat/completions \
 - Session ids are not scoped to an app: two apps that send the same id share one session row. Filter by app to tell them apart, or put the app's name in the id.
 - On `/v1/messages` the id also helps the router judge how large the next prompt will be, so use one id per conversation, not one per request.
 - It is recorded for your own accounting only. It is not sent to a provider, unless **Forward client headers** is on for an Anthropic provider, which passes on `x-claude-code-session-id` as before.
+
+### Model metadata: `GET /v1/models/metadata`
+
+A gateway extension, for clients that want to show more than a model's id. It lists the same models as `/v1/models`, in the same order, and takes an app key like any `/v1` route.
+
+```json
+{
+  "data": [
+    { "id": "smart", "display_name": "smart", "description": "chain: nv:big → nv:small", "context_window": 100000 },
+    { "id": "nv:alone", "display_name": "alone · nv", "description": "nv", "context_window": null }
+  ]
+}
+```
+
+`context_window` is what you set on the model in the dashboard, in tokens; for a chain it is its smallest model's. It is `null` if none is set.
 
 ### Model names
 

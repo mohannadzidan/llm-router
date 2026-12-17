@@ -153,7 +153,7 @@ export function ModelDialog({
           }}
         />
         <p className="text-xs text-muted-foreground">
-          Passed on to clients such as lrclaude, and used by the Context limit policy.
+          Offered to clients in the model metadata, and used by the Context limit policy.
         </p>
         {info?.contextWindow && (
           <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">

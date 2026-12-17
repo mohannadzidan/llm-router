@@ -4,6 +4,7 @@ RUN npm install --global pnpm@10.33.2
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY dashboard/package.json dashboard/
+COPY packages/lrclaude/package.json packages/lrclaude/
 
 FROM base AS build
 RUN pnpm install --frozen-lockfile
