@@ -169,6 +169,7 @@ export function buildAnthropicOptions(request: AnthropicRequest): SdkOptions {
     frequencyPenalty: undefined,
     presencePenalty: undefined,
     seed: undefined,
+    reasoningEffort: undefined,
     maxRetries: 0,
   }
 }

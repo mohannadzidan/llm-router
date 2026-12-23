@@ -8,6 +8,7 @@ import type { Model } from '../registry/model-registry'
 import { deadline, type Timeouts } from '../router/deadline'
 import { classifyStatus, parseRetryAfter, type Failure } from '../router/failure'
 import type { Attempt } from '../router/fallback'
+import { effortOptions } from './effort'
 import type { SdkOptions } from './request'
 import type { Format } from './format'
 import { tokensFromSdk, type Tokens } from '../usage/recorder'
@@ -79,7 +80,7 @@ function toFailure(err: unknown): Failure {
 
 export async function callAdapter(
   model: Model,
-  options: SdkOptions,
+  { reasoningEffort, ...options }: SdkOptions,
   stream: boolean,
   context: CallContext,
   format: Format,
@@ -88,7 +89,7 @@ export async function callAdapter(
   if (cap !== undefined) {
     options = { ...options, maxOutputTokens: Math.min(options.maxOutputTokens ?? cap, cap) }
   }
-  const providerOptions = model.reasoningEffort ? { openai: { reasoningEffort: model.reasoningEffort } } : undefined
+  const providerOptions = effortOptions(model, reasoningEffort)
   const sdkModel = createSdkModel(model, context.fetch)
   const limit = deadline(
     context.signal,

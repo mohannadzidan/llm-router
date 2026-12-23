@@ -230,7 +230,7 @@ On `/v1/messages`, a request with a single target is always sent and the provide
 | `auth` | No | `anthropic-compatible` only: `bearer` (default) or `x-api-key` |
 | `model_map` | No | Router model name to the provider's own model ID |
 | `max_output_tokens` | No | Translated providers only: upper limit for `max_tokens` |
-| `reasoning_effort` | No | `openai` only: sent with every request |
+| `reasoning_effort` | No | `openai` only: sent with every request that does not set its own `reasoning_effort` |
 
 `base_url` accepts `${NAME}` too. Unknown settings are rejected, so that typos don't pass silently.
 
@@ -370,7 +370,9 @@ Anthropic's Messages API. `model` is a router name, or any `claude-*` model for 
 
 ### `POST /v1/chat/completions`
 
-Standard OpenAI chat completions. The `model` field must be the name of a defined router. `temperature`, `max_tokens`, `top_p`, `stop`, `tools`, `tool_choice`, `frequency_penalty`, `presence_penalty` and `seed` are forwarded. Other fields are dropped with a warning.
+Standard OpenAI chat completions. The `model` field must be the name of a defined router. `temperature`, `max_tokens`, `top_p`, `stop`, `tools`, `tool_choice`, `frequency_penalty`, `presence_penalty`, `seed` and `reasoning_effort` are forwarded. Other fields are dropped with a warning.
+
+`reasoning_effort` is `none`, `minimal`, `low`, `medium`, `high` or `xhigh`; anything else is a 400. It wins over the model's configured effort, for every model tried. `openai` providers get it as is, `groq` and `anthropic` get their equivalent for the levels they have, and it is left out for the others. If a model answers it with a 400 or 422, the model is asked once more without it, so a request that is bad for another reason is sent twice.
 
 Streaming (`stream: true`) is fully supported. Responses are forwarded as OpenAI-compatible SSE in real time. Tool calling is proxied transparently.
 
