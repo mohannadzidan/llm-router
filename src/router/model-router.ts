@@ -1,9 +1,10 @@
-import { hiddenFor, type ModelRegistry } from '../registry/model-registry'
+import { hiddenFor, type Model, type ModelRegistry } from '../registry/model-registry'
 import { callAdapter, type AdapterValue } from '../adapter/provider-adapter'
+import { effortFor } from '../adapter/effort'
 import { buildSdkOptions, type ChatRequest, type SdkOptions } from '../adapter/request'
 import type { Timeouts } from './deadline'
 import { openAiFormat } from '../adapter/stream'
-import { unavailable, withFallback } from './fallback'
+import { unavailable, withFallback, type Attempt } from './fallback'
 import { sizeOf, withRoom } from './context-limit'
 import { settleStream, firstTokenMs } from './attempt'
 import logger from '../logger'
@@ -61,7 +62,7 @@ export async function route(
   let skipped = room.skipped
 
   let tracker: Tracker = NO_TRACKING
-  const result = await withFallback<AdapterValue>(targets, health, async (model, last) => {
+  const ask = async (model: Model, last: boolean, reasoningEffort?: string): Promise<Attempt<AdapterValue>> => {
     const track = context.usage.start(
       {
         api: 'openai',
@@ -80,7 +81,7 @@ export async function route(
     const usageSeen: Partial<Tokens> = {}
     const attempt = await callAdapter(
       model,
-      options,
+      { ...options, reasoningEffort },
       stream,
       {
         signal: context.signal,
@@ -99,6 +100,15 @@ export async function route(
     if (attempt.ok) return attempt
     track.end(attempt.failure.status, attempt.failure.message)
     return { ...attempt, violated: track.violated }
+  }
+
+  const result = await withFallback<AdapterValue>(targets, health, async (model, last) => {
+    const attempt = await ask(model, last, options.reasoningEffort)
+    // Not every model takes an effort, and a refusal would end the chain: ask as if none was requested.
+    const refused = !attempt.ok && attempt.failure.kind === 'client' && [400, 422].includes(attempt.failure.status)
+    if (!refused || effortFor(model, options.reasoningEffort) === effortFor(model)) return attempt
+    logger.warn({ provider: model.name, model: model.upstreamModel }, 'Request refused, retrying without its effort')
+    return ask(model, last)
   })
 
   if (result.ok) {

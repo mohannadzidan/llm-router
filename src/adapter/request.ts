@@ -1,4 +1,5 @@
 import { jsonSchema, type ToolSet } from 'ai'
+import { parseEffort } from './effort'
 import { convertMessages } from './messages'
 import logger from '../logger'
 
@@ -18,6 +19,7 @@ export interface ChatRequest {
   frequency_penalty?: number
   presence_penalty?: number
   seed?: number
+  reasoning_effort?: string | null
   [key: string]: unknown
 }
 
@@ -34,6 +36,7 @@ const KNOWN_FIELDS = new Set([
   'frequency_penalty',
   'presence_penalty',
   'seed',
+  'reasoning_effort',
 ])
 
 export function buildSdkOptions(request: ChatRequest) {
@@ -65,6 +68,7 @@ export function buildSdkOptions(request: ChatRequest) {
     frequencyPenalty: request.frequency_penalty,
     presencePenalty: request.presence_penalty,
     seed: request.seed,
+    reasoningEffort: parseEffort(request.reasoning_effort),
     maxRetries: 0,
   }
 }
